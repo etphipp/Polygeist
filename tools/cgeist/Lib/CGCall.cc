@@ -706,6 +706,92 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
       }
     }
 
+  // ETP:  Test replacing the function call vec_elem(v,i) with MLIR equivalent of v[i]
+  if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee()))
+    if (auto *sr = dyn_cast<DeclRefExpr>(ic->getSubExpr()))
+      if (sr->getDecl()->getIdentifier() && sr->getDecl()->getName() == "vec_elem") {
+        auto loc = getMLIRLocation(expr->getExprLoc());
+        assert(expr->getNumArgs() == 2);
+        auto arg0 = expr->getArg(0);  // v
+        auto arg1 = expr->getArg(1);  // i
+
+        auto moo = Visit(arg0);  // parse v
+        auto rhs = Visit(arg1).getValue(loc, builder);  // parse i
+        // Check the RHS has been successfully emitted
+        assert(rhs);
+        auto idx = castToIndex(getMLIRLocation(expr->getEndLoc()), rhs);
+        bool isArray = false;
+        if (!Glob.CGM.getContext().getAsArrayType(arg0->getType()))
+          Glob.getMLIRType(arg0->getType(), &isArray);
+        return CommonArrayLookup(loc, moo, idx, isArray);
+      }
+
+  // ETP:  replace view_like::size() with memref.dim
+  if (auto *cc = dyn_cast<CXXMemberCallExpr>(expr)) {
+    if (auto *me = dyn_cast<MemberExpr>(cc->getCallee())) {
+      if (isViewLike(me->getBase()->getType())) {
+        if (auto *sr = dyn_cast<NamedDecl>(me->getMemberDecl())) {
+          if (sr->getIdentifier() && sr->getName() == "size") {
+            mlir::Value memrefOperand = Visit(cc->getImplicitObjectArgument()).getValue(loc, builder);
+            mlir::Value index = builder.create<mlir::arith::ConstantOp>(
+              loc, builder.getIndexAttr(0));
+            mlir::Value dimOpResult = builder.create<mlir::memref::DimOp>(
+              loc, memrefOperand, index);
+            return ValueCategory(dimOpResult, false);
+          }
+        }
+      }
+    }
+  }
+
+  // ETP:  replace view_like::operator[] with memref.load
+  if (auto *cc = dyn_cast<CXXOperatorCallExpr>(expr)) {
+    auto *arg0 = cc->getArg(0);
+    if (isViewLike(arg0->getType())) {
+      auto op = cc->getOperator();
+      if (op == OO_Subscript) {
+        assert(expr->getNumArgs() == 2);
+        auto moo = Visit(arg0);
+        auto rhs = Visit(cc->getArg(1)).getValue(loc, builder);
+        auto idx = castToIndex(getMLIRLocation(expr->getEndLoc()), rhs);
+        bool isArray = false;
+        return CommonArrayLookup(loc, moo, idx, isArray);
+      }
+    }
+  } 
+
+  // // ETP:  replace any function calls with my_vector to first dereference the memref<memref>.
+  // // Now that we let polygeist wrap my_vector& with an outer memref, we no longer needs this,
+  // // but is being kept here for future reference.
+  // if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee())) {
+  //   if (auto *sr = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
+  //     std::vector<mlir::Value> args;
+  //     bool has_view = false;
+  //     for (auto arg : expr->arguments()) {
+  //       if (isViewLike(arg)) {
+  //         has_view = true;
+  //         break;
+  //       }
+  //     }
+  //     if (has_view) {
+  //       for (auto arg : expr->arguments()) {
+  //         auto a = Visit(arg);
+  //         if (isViewLike(arg)) {
+  //           args.push_back(a.getValue(loc, builder));
+  //         }
+  //         else {
+  //           args.push_back(a.val);
+  //         }
+  //       }
+  //       std::string name = Glob.CGM.getMangledName(expr->getDirectCallee()).str();
+  //       assert (Glob.functions.find(name) != Glob.functions.end());
+  //       auto func = Glob.functions[name];
+  //       auto callOp = builder.create<mlir::func::CallOp>(loc, func, args);
+  //       return ValueCategory(callOp->getResult(0), /*isReference*/ false); // ETP:  what about functions returning void?
+  //     }
+  //   }
+  // }
+
   if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee()))
     if (auto *sr = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
       if (sr->getDecl()->getIdentifier() &&

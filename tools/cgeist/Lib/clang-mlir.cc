@@ -958,7 +958,8 @@ ValueCategory MLIRScanner::VisitVarDecl(clang::VarDecl *decl) {
   }
 
   if (auto init = decl->getInit()) {
-    if (!isa<InitListExpr>(init) && !isa<CXXConstructExpr>(init)) {
+    // ETP:  let View's go down this branch
+    if ((!isa<InitListExpr>(init) && !isa<CXXConstructExpr>(init)) || isViewLike(init->getType())) {
       auto visit = Visit(init);
       if (!visit.val) {
         decl->dump();
@@ -1547,6 +1548,33 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
                                                 mlir::Value op,
                                                 mlir::Value count) {
   auto loc = getMLIRLocation(cons->getExprLoc());
+
+  // ETP:  Replace my_vector constructor with memref
+  if (isViewLike(cons)) {
+    if (cons->getNumArgs() == 1) {
+      auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
+      
+      // The allocation constructor taking a size
+      if (rhs.getType().isIntOrIndex()) {
+        auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), rhs);
+        auto memRefType = mlir::MemRefType::get({ShapedType::kDynamic},mlir::FloatType::getF64(module->getContext()));
+        if (op == nullptr)
+          op = builder.create<memref::AllocOp>(loc, memRefType, ValueRange{idx});
+        return ValueCategory(op, /*isReference*/ false);
+      }
+
+      // The copy constructor, a no-op
+      else if (isViewLike(cons->getArg(0))) {
+        return ValueCategory(rhs, /*isReference*/ false);
+      }
+
+      else {
+        llvm::errs() << "Unhandled constructor:\n";
+        cons->dump();
+        assert(false);
+      }
+    }
+  }
 
   bool isArray = false;
   mlir::Type subType = Glob.getMLIRType(cons->getType(), &isArray);
@@ -5224,6 +5252,24 @@ void MLIRASTConsumer::run() {
   while (functionsToEmit.size()) {
     const FunctionDecl *FD = functionsToEmit.front();
     functionsToEmit.pop_front();
+    
+    // ETP:  Skip processing vec_elem function
+    if (FD->getNameAsString() == "vec_elem")
+      continue;
+
+    // ETP:  skip my_vector constructors
+    if (auto CC = dyn_cast<CXXConstructorDecl>(FD)) {
+      if (isViewLike(CC)) {
+        auto name = CGM.getMangledName(GlobalDecl(CC, CXXCtorType::Ctor_Complete)).str();
+        name = (PrefixABI + name);
+        if (functions.find(name) != functions.end()) {
+          auto function = functions[name];
+          SymbolTable::setSymbolVisibility(function, SymbolTable::Visibility::Private);
+          continue;
+        }
+      }
+    }
+    
     assert(FD->getTemplatedKind() != FunctionDecl::TK_FunctionTemplate);
     assert(FD->getTemplatedKind() !=
            FunctionDecl::TemplatedKind::
@@ -5466,8 +5512,57 @@ static bool isRecursiveStruct(const clang::RecordType *RT) {
   return isRecursiveStructImpl(RT, seen);
 }
 
+bool MLIRASTConsumer::isViewLike(clang::QualType qt) {
+  if (auto RT = dyn_cast<clang::RecordType>(qt->getUnqualifiedDesugaredType())) {
+    return isViewLike(RT->getDecl());
+  }
+
+  // ETP: don't do this as it treats my_vector& the same as my_vector and prevents polygeist from
+  // wrapping the former inside another memref (which then causes other downstream problems).
+
+  // if (auto ET = dyn_cast<clang::LValueReferenceType>(qt->getUnqualifiedDesugaredType())) {
+  //   if (auto RT = dyn_cast<clang::RecordType>(ET->getPointeeType()->getUnqualifiedDesugaredType())) {
+  //     return isViewLike(RT->getDecl());
+  //   }
+  // }
+  return false;
+}
+
+bool MLIRASTConsumer::isViewLike(clang::Expr *expr) {
+  if (auto ce = dyn_cast<CXXConstructExpr>(expr)) {
+    if (auto *cd = ce->getConstructor()) {
+      return isViewLike(cd->getParent());
+    }
+  }
+  if (auto ie = dyn_cast<ImplicitCastExpr>(expr)) {
+    if (auto de = dyn_cast<DeclRefExpr>(ie->getSubExpr())) {
+      return isViewLike(de->getDecl()->getType());
+    }
+  }
+  if (auto de = dyn_cast<DeclRefExpr>(expr)) {
+    return isViewLike(de->getDecl()->getType());
+  }
+  return false;
+}
+
+bool MLIRASTConsumer::isViewLike(const clang::Decl *decl) {
+  if (auto CXRD = dyn_cast<CXXRecordDecl>(decl)) {
+    std::string name = CXRD->getName().str();
+    if (name == "my_vector") {
+      return true;
+    }
+  }
+  return false;
+}
+
 mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
                                         bool allowMerge) {
+  // ETP:  change my_vector to a memref instead of memref<struct<...>>
+  if (isViewLike(qt)) {
+    if (implicitRef)
+      *implicitRef = false;
+    return mlir::MemRefType::get({ShapedType::kDynamic},mlir::FloatType::getF64(module->getContext()));
+  }
   if (auto ET = dyn_cast<clang::ElaboratedType>(qt)) {
     return getMLIRType(ET->getNamedType(), implicitRef, allowMerge);
   }
@@ -5874,6 +5969,16 @@ mlir::Location MLIRScanner::getMLIRLocation(clang::SourceLocation loc) {
   return Glob.getMLIRLocation(loc);
 }
 
+bool MLIRScanner::isViewLike(clang::QualType t) {
+  return Glob.isViewLike(t);
+}
+bool MLIRScanner::isViewLike(clang::Expr *expr) {
+  return Glob.isViewLike(expr);
+}
+bool MLIRScanner::isViewLike(const clang::Decl *decl) {
+  return Glob.isViewLike(decl);
+}
+
 mlir::Type MLIRScanner::getMLIRType(clang::QualType t) {
   return Glob.getMLIRType(t);
 }
@@ -6068,44 +6173,47 @@ static bool parseMLIR(const char *Argv0, std::vector<std::string> filenames,
     Clang->getTarget().adjust(Clang->getDiagnostics(), Clang->getLangOpts());
 
     llvm::Triple jobTriple = Clang->getTarget().getTriple();
-    if (triple.str() == "" || !jobTriple.isNVPTX()) {
-      triple = jobTriple;
-      module.get()->setAttr(
-          LLVM::LLVMDialect::getTargetTripleAttrName(),
-          StringAttr::get(module->getContext(),
-                          Clang->getTarget().getTriple().getTriple()));
-      DL = llvm::DataLayout(Clang->getTarget().getDataLayoutString());
-      module.get()->setAttr(
-          LLVM::LLVMDialect::getDataLayoutAttrName(),
-          StringAttr::get(module->getContext(),
-                          Clang->getTarget().getDataLayoutString()));
+    
+    // ETP:  Commenting this out because the attributes string causes issues with other versions of LLVM
+    
+    // if (triple.str() == "" || !jobTriple.isNVPTX()) {
+    //   triple = jobTriple;
+    //   module.get()->setAttr(
+    //       LLVM::LLVMDialect::getTargetTripleAttrName(),
+    //       StringAttr::get(module->getContext(),
+    //                       Clang->getTarget().getTriple().getTriple()));
+    //   DL = llvm::DataLayout(Clang->getTarget().getDataLayoutString());
+    //   module.get()->setAttr(
+    //       LLVM::LLVMDialect::getDataLayoutAttrName(),
+    //       StringAttr::get(module->getContext(),
+    //                       Clang->getTarget().getDataLayoutString()));
 
-      module.get()->setAttr(("dlti." + DataLayoutSpecAttr::kAttrKeyword).str(),
-                            translateDataLayout(DL, module->getContext()));
+    //   module.get()->setAttr(("dlti." + DataLayoutSpecAttr::kAttrKeyword).str(),
+    //                         translateDataLayout(DL, module->getContext()));
 
-      // Add target-cpu and target-features attributes to functions. If
-      // we have a decl for the function and it has a target attribute then
-      // parse that and add it to the feature set.
-      StringRef TargetCPU = Clang->getTarget().getTargetOpts().CPU;
-      StringRef TuneCPU = Clang->getTarget().getTargetOpts().TuneCPU;
-      std::vector<std::string> Features =
-          Clang->getTarget().getTargetOpts().Features;
+    //   // Add target-cpu and target-features attributes to functions. If
+    //   // we have a decl for the function and it has a target attribute then
+    //   // parse that and add it to the feature set.
+    //   StringRef TargetCPU = Clang->getTarget().getTargetOpts().CPU;
+    //   StringRef TuneCPU = Clang->getTarget().getTargetOpts().TuneCPU;
+    //   std::vector<std::string> Features =
+    //       Clang->getTarget().getTargetOpts().Features;
 
-      if (!TargetCPU.empty()) {
-        module.get()->setAttr("polygeist.target-cpu",
-                              StringAttr::get(module->getContext(), TargetCPU));
-      }
-      if (!TuneCPU.empty()) {
-        module.get()->setAttr("polygeist.tune-cpu",
-                              StringAttr::get(module->getContext(), TuneCPU));
-      }
-      if (!Features.empty()) {
-        llvm::sort(Features);
-        module.get()->setAttr(
-            "polygeist.target-features",
-            StringAttr::get(module->getContext(), llvm::join(Features, ",")));
-      }
-    }
+    //   if (!TargetCPU.empty()) {
+    //     module.get()->setAttr("polygeist.target-cpu",
+    //                           StringAttr::get(module->getContext(), TargetCPU));
+    //   }
+    //   if (!TuneCPU.empty()) {
+    //     module.get()->setAttr("polygeist.tune-cpu",
+    //                           StringAttr::get(module->getContext(), TuneCPU));
+    //   }
+    //   if (!Features.empty()) {
+    //     llvm::sort(Features);
+    //     module.get()->setAttr(
+    //         "polygeist.target-features",
+    //         StringAttr::get(module->getContext(), llvm::join(Features, ",")));
+    //   }
+    // }
 
     // TODO investigate what AMDGCN and AMDGPU are, do we need them both?
     if (jobTriple.isNVPTX() || jobTriple.isAMDGCN() || jobTriple.isAMDGPU()) {

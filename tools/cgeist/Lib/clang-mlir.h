@@ -137,6 +137,9 @@ struct MLIRASTConsumer : public ASTConsumer {
   void HandleDeclContext(DeclContext *DC);
 
   std::map<const clang::RecordType *, mlir::LLVM::LLVMStructType> typeCache;
+  bool isViewLike(clang::QualType qt);
+  bool isViewLike(clang::Expr *expr);
+  bool isViewLike(const clang::Decl *decl);
   mlir::Type getMLIRType(clang::QualType t, bool *implicitRef = nullptr,
                          bool allowMerge = true);
 
@@ -179,6 +182,9 @@ private:
   mlir::Location getMLIRLocation(clang::SourceLocation loc);
 
   llvm::Type *getLLVMType(clang::QualType t);
+  bool isViewLike(clang::QualType qt);
+  bool isViewLike(clang::Expr *expr);
+  bool isViewLike(const clang::Decl *decl);
   mlir::Type getMLIRType(clang::QualType t);
 
   mlir::Value getTypeSize(mlir::Location loc, clang::QualType t);
