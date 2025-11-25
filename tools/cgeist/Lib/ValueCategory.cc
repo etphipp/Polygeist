@@ -41,10 +41,12 @@ mlir::Value ValueCategory::getValue(mlir::Location loc,
     return builder.create<mlir::LLVM::LoadOp>(loc, val);
   }
   if (auto mt = dyn_cast<mlir::MemRefType>(val.getType())) {
-    assert(mt.getShape().size() == 1 && "must have shape 1");
+    // ETP:  allow for memref's with rank > 1
+    // assert(mt.getShape().size() == 1 && "must have shape 1");
     auto c0 = builder.create<ConstantIndexOp>(loc, 0);
+    int rank = mt.getRank();
     return builder.create<memref::LoadOp>(loc, val,
-                                          std::vector<mlir::Value>({c0}));
+                                          std::vector<mlir::Value>(rank, c0));
   }
   llvm_unreachable("type must be LLVMPointer or MemRef");
 }
@@ -85,7 +87,8 @@ void ValueCategory::store(mlir::Location loc, mlir::OpBuilder &builder,
     return;
   }
   if (auto mt = dyn_cast<MemRefType>(val.getType())) {
-    assert(mt.getShape().size() == 1 && "must have size 1");
+    // ETP:  allow for memref's with rank > 1
+    //assert(mt.getShape().size() == 1 && "must have size 1");
     if (auto PT = dyn_cast<mlir::LLVM::LLVMPointerType>(toStore.getType())) {
       if (auto MT = dyn_cast<mlir::MemRefType>(
               val.getType().cast<MemRefType>().getElementType())) {
@@ -99,8 +102,9 @@ void ValueCategory::store(mlir::Location loc, mlir::OpBuilder &builder,
                val.getType().cast<MemRefType>().getElementType() &&
            "expect same type");
     auto c0 = builder.create<ConstantIndexOp>(loc, 0);
+    int rank = mt.getRank();
     builder.create<mlir::memref::StoreOp>(loc, toStore, val,
-                                          std::vector<mlir::Value>({c0}));
+                                          std::vector<mlir::Value>(rank, c0));
     return;
   }
   llvm_unreachable("type must be LLVMPointer or MemRef");

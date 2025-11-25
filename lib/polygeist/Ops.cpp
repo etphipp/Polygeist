@@ -1229,6 +1229,11 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
   LogicalResult matchAndRewrite(memref::SubViewOp subindex,
                                 PatternRewriter &rewriter) const override {
     bool changed = false;
+
+    // ETP:  not quite sure why this just considers the last dimension when computing
+    // off instead of all of them, but it does ensure the static strides are all 1.
+    // Todo:  Should also check if the dynamic strides are 1.
+
     int64_t offs = -1;
     for (auto tup :
          llvm::zip(subindex.getStaticOffsets(), subindex.getStaticSizes(),
@@ -1248,6 +1253,9 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
     Value off = rewriter.create<ConstantIndexOp>(subindex.getLoc(), offs);
     assert(off);
 
+    // ETP:  Get subview offsets (this includes both static and dynamic)
+    SmallVector<Value> offsets = subindex.getOffsets();
+
     for (OpOperand &use : llvm::make_early_inc_range(subindex->getUses())) {
       rewriter.setInsertionPoint(use.getOwner());
       if (auto dealloc = dyn_cast<memref::DeallocOp>(use.getOwner())) {
@@ -1256,7 +1264,7 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
                                                        subindex.getSource());
       } else if (auto loadOp = dyn_cast<memref::LoadOp>(use.getOwner())) {
         if (loadOp.getMemref() == subindex) {
-          SmallVector<Value, 4> indices = loadOp.getIndices();
+          SmallVector<Value> indices = loadOp.getIndices();
           if (subindex.getType().cast<MemRefType>().getShape().size() ==
               subindex.getSource()
                   .getType()
@@ -1264,8 +1272,16 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
                   .getShape()
                   .size()) {
             assert(indices.size() > 0);
-            indices[0] =
-                rewriter.create<AddIOp>(subindex.getLoc(), indices[0], off);
+            // ETP:  This doesn't work for more than 1 dimension
+            // indices[0] =
+            //     rewriter.create<AddIOp>(subindex.getLoc(), indices[0], off);
+
+            // ETP:  Shift all loadop indices by subview offsets
+            // (this assumes stride-1)
+            assert(indices.size() == offsets.size());
+            for (int i=0; i<indices.size(); ++i) {
+              indices[i] = rewriter.create<AddIOp>(subindex.getLoc(), indices[i], offsets[i]);
+            }
           } else {
             if (subindex.getType().cast<MemRefType>().getShape().size() + 1 ==
                 subindex.getSource()
@@ -1291,7 +1307,7 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
         }
       } else if (auto storeOp = dyn_cast<memref::StoreOp>(use.getOwner())) {
         if (storeOp.getMemref() == subindex) {
-          SmallVector<Value, 4> indices = storeOp.getIndices();
+          SmallVector<Value> indices = storeOp.getIndices();
           if (subindex.getType().cast<MemRefType>().getShape().size() ==
               subindex.getSource()
                   .getType()
@@ -1299,8 +1315,17 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
                   .getShape()
                   .size()) {
             assert(indices.size() > 0);
-            indices[0] =
-                rewriter.create<AddIOp>(subindex.getLoc(), indices[0], off);
+            // ETP:  This doesn't work for more than 1 dimension
+            // indices[0] =
+            //     rewriter.create<AddIOp>(subindex.getLoc(), indices[0], off);
+
+            // ETP:  Shift all loadop indices by subview offsets
+            // (this assumes stride-1)
+            assert(indices.size() == offsets.size());
+            for (int i=0; i<indices.size(); ++i) {
+              indices[i] = rewriter.create<AddIOp>(subindex.getLoc(), indices[i], offsets[i]);
+            }
+            
           } else {
             if (subindex.getType().cast<MemRefType>().getShape().size() + 1 ==
                 subindex.getSource()
@@ -1338,6 +1363,9 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
         }
       } else if (auto storeOp =
                      dyn_cast<affine::AffineStoreOp>(use.getOwner())) {
+
+        // ETP:  To-do:  support memref's with rank > 1
+
         if (storeOp.getMemref() == subindex) {
           if (subindex.getType().cast<MemRefType>().getShape().size() + 1 ==
               subindex.getSource()
@@ -1368,6 +1396,9 @@ struct SimplifySubViewUsers : public OpRewritePattern<memref::SubViewOp> {
         }
       } else if (auto storeOp =
                      dyn_cast<affine::AffineLoadOp>(use.getOwner())) {
+
+        // ETP:  To-do:  support memref's with rank > 1
+        
         if (storeOp.getMemref() == subindex) {
           if (subindex.getType().cast<MemRefType>().getShape().size() + 1 ==
               subindex.getSource()

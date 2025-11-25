@@ -1549,31 +1549,58 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
                                                 mlir::Value count) {
   auto loc = getMLIRLocation(cons->getExprLoc());
 
-  // ETP:  Replace my_vector constructor with memref
+  // ETP:  Handle View constructors
   if (isViewLike(cons)) {
+
     if (cons->getNumArgs() == 1) {
-      auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
-      
-      // The allocation constructor taking a size
-      if (rhs.getType().isIntOrIndex()) {
-        auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), rhs);
-        auto memRefType = mlir::MemRefType::get({ShapedType::kDynamic},mlir::FloatType::getF64(module->getContext()));
-        if (op == nullptr)
-          op = builder.create<memref::AllocOp>(loc, memRefType, ValueRange{idx});
-        return ValueCategory(op, /*isReference*/ false);
-      }
 
       // The copy constructor, a no-op
-      else if (isViewLike(cons->getArg(0))) {
+      if (isViewLike(cons->getArg(0))) {
+        auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
         return ValueCategory(rhs, /*isReference*/ false);
       }
 
-      else {
-        llvm::errs() << "Unhandled constructor:\n";
-        cons->dump();
-        assert(false);
-      }
     }
+
+    // Allocation constructor:  replace with memref
+    if (cons->getNumArgs() > 1) {
+      auto label = Visit(cons->getArg(0)).getValue(loc, builder);
+
+      // Todo:
+      //   * check rank matches number of arguments
+      //   * extract static dimensions
+      //   * check label is in fact a label
+      //   * handle rank-0
+
+      std::vector<mlir::Value> dims;
+      std::vector<int64_t> shape;
+      for (int i=1; i<cons->getNumArgs(); ++i) {
+        auto arg = Visit(cons->getArg(i)).getValue(loc, builder);
+        if (arg.getType().isIntOrIndex()) {
+          auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), arg);
+          dims.push_back(arg);
+          shape.push_back(ShapedType::kDynamic);
+        }
+        else {
+          llvm::errs() << "Illegal dimension argument!  AST:\n";
+          cons->getArg(i)->dump();
+          llvm::errs() << "Parsed MLIR:\n";
+          arg.print(llvm::errs());
+          assert(false);
+        }
+      }
+      llvm::ArrayRef<mlir::Value> dims_ref(dims.data(), dims.size());
+      llvm::ArrayRef<int64_t> shape_ref(shape.data(), shape.size());
+      auto memRefType = mlir::MemRefType::get(shape_ref,mlir::FloatType::getF64(module->getContext()));
+      if (op == nullptr)
+        op = builder.create<memref::AllocOp>(loc, memRefType, dims_ref);
+      return ValueCategory(op, /*isReference*/ false);
+    }
+
+    // A constructor we can't handle
+    llvm::errs() << "Unhandled constructor:\n";
+    cons->dump();
+    assert(false);
   }
 
   bool isArray = false;
@@ -5547,8 +5574,8 @@ bool MLIRASTConsumer::isViewLike(clang::Expr *expr) {
 
 bool MLIRASTConsumer::isViewLike(const clang::Decl *decl) {
   if (auto CXRD = dyn_cast<CXXRecordDecl>(decl)) {
-    std::string name = CXRD->getName().str();
-    if (name == "my_vector") {
+    std::string name = CXRD->getQualifiedNameAsString();
+    if (name == "Kokkos::View") {
       return true;
     }
   }
@@ -5561,7 +5588,30 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
   if (isViewLike(qt)) {
     if (implicitRef)
       *implicitRef = false;
-    return mlir::MemRefType::get({ShapedType::kDynamic},mlir::FloatType::getF64(module->getContext()));
+    // get the rank
+    int rank = -1;
+    if (const RecordType *RT = dyn_cast<RecordType>(qt->getUnqualifiedDesugaredType())) {
+      if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
+        for (Decl *decl : CXRD->decls()) {
+          if (VarDecl *varDecl = dyn_cast<clang::VarDecl>(decl)) {
+            if (varDecl->getNameAsString() == "rank") {
+              if (const Expr *init = varDecl->getInit()) {
+                Expr::EvalResult val;
+                if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
+                  if (val.Val.isInt()) {
+                    rank = val.Val.getInt().getSExtValue(); // assumes signed
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    assert(rank > 0);
+    std::vector<int64_t> shape(rank, ShapedType::kDynamic);
+    ArrayRef<int64_t> shape_ref(shape.data(),rank);
+    return mlir::MemRefType::get(shape_ref, mlir::FloatType::getF64(module->getContext()));
   }
   if (auto ET = dyn_cast<clang::ElaboratedType>(qt)) {
     return getMLIRType(ET->getNamedType(), implicitRef, allowMerge);
