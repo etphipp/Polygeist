@@ -140,6 +140,7 @@ struct MLIRASTConsumer : public ASTConsumer {
   bool isViewLike(clang::QualType qt);
   bool isViewLike(clang::Expr *expr);
   bool isViewLike(const clang::Decl *decl);
+  int64_t getViewRank(clang::QualType t);
   mlir::Type getMLIRType(clang::QualType t, bool *implicitRef = nullptr,
                          bool allowMerge = true);
 
@@ -185,6 +186,7 @@ private:
   bool isViewLike(clang::QualType qt);
   bool isViewLike(clang::Expr *expr);
   bool isViewLike(const clang::Decl *decl);
+  int64_t getViewRank(clang::QualType t);
   mlir::Type getMLIRType(clang::QualType t);
 
   mlir::Value getTypeSize(mlir::Location loc, clang::QualType t);

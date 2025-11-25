@@ -1357,6 +1357,16 @@ ValueCategory MLIRScanner::VisitMaterializeTemporaryExpr(
   if (isArray)
     return v;
 
+  // ETP:  Check for ImplicitCastExpr from IntegerLiteral to int 
+  // (which I don't think needs further processing)
+  if (auto ICE = dyn_cast<ImplicitCastExpr>(expr->getSubExpr())) {
+    if (auto il = dyn_cast<IntegerLiteral>(ICE->getSubExpr())) {
+      if (ICE->getType().getTypePtr()->isIntegralType(Glob.CGM.getContext())) {
+        return v;
+      }
+    }
+  }
+
   llvm::errs() << "cleanup of materialized not handled";
   auto op = createAllocOp(getMLIRType(expr->getSubExpr()->getType()), nullptr,
                           0, /*isArray*/ isArray, /*LLVMABI*/ LLVMABI);
@@ -1567,19 +1577,22 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
       auto label = Visit(cons->getArg(0)).getValue(loc, builder);
 
       // Todo:
-      //   * check rank matches number of arguments
       //   * extract static dimensions
       //   * check label is in fact a label
       //   * handle rank-0
 
-      std::vector<mlir::Value> dims;
-      std::vector<int64_t> shape;
-      for (int i=1; i<cons->getNumArgs(); ++i) {
-        auto arg = Visit(cons->getArg(i)).getValue(loc, builder);
+      int64_t rank = getViewRank(cons->getType());
+      assert(rank > 0);
+      assert(cons->getNumArgs() >= rank+1); // Kokkos::View uses default arg's for invalid dim's
+
+      SmallVector<mlir::Value> dims(rank);
+      SmallVector<int64_t> shape(rank);
+      for (int i=0; i<rank; ++i) {
+        auto arg = Visit(cons->getArg(i+1)).getValue(loc, builder);
         if (arg.getType().isIntOrIndex()) {
           auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), arg);
-          dims.push_back(arg);
-          shape.push_back(ShapedType::kDynamic);
+          dims[i] = arg;
+          shape[i] = ShapedType::kDynamic;
         }
         else {
           llvm::errs() << "Illegal dimension argument!  AST:\n";
@@ -1589,11 +1602,9 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
           assert(false);
         }
       }
-      llvm::ArrayRef<mlir::Value> dims_ref(dims.data(), dims.size());
-      llvm::ArrayRef<int64_t> shape_ref(shape.data(), shape.size());
-      auto memRefType = mlir::MemRefType::get(shape_ref,mlir::FloatType::getF64(module->getContext()));
+      auto memRefType = mlir::MemRefType::get(shape,mlir::FloatType::getF64(module->getContext()));
       if (op == nullptr)
-        op = builder.create<memref::AllocOp>(loc, memRefType, dims_ref);
+        op = builder.create<memref::AllocOp>(loc, memRefType, dims);
       return ValueCategory(op, /*isReference*/ false);
     }
 
@@ -3326,6 +3337,33 @@ ValueCategory MLIRScanner::VisitBinaryOperator(clang::BinaryOperator *BO) {
 ValueCategory MLIRScanner::VisitExprWithCleanups(ExprWithCleanups *E) {
   auto ret = Visit(E->getSubExpr());
   for (auto &child : E->children()) {
+
+    // ETP: Check for ImplicitCastExpr in call to View::extent(dim), which doesn't require cleanup (I think):
+    // ImplicitCastExpr 0x15320a370 'int' <IntegralCast>
+    // `-CXXMemberCallExpr 0x15320a060 'std::enable_if_t<std::is_integral_v<int>, size_t>':'unsigned long'
+    //   |-MemberExpr 0x153207900 '<bound member function type>' .extent 0x1532077f8
+    //   | `-DeclRefExpr 0x153167bb8 'const vector':'const class Kokkos::View<double **>' lvalue ParmVar 0x1531678d0 'v' 'const vector &'
+    //   `-MaterializeTemporaryExpr 0x15320a0a0 'const int' lvalue
+    //     `-ImplicitCastExpr 0x15320a088 'const int' <NoOp>
+    //       `-IntegerLiteral 0x153206d48 'int' 0
+    if (auto ICE = dyn_cast<ImplicitCastExpr>(child)) {
+      if (auto *cc = dyn_cast<CXXMemberCallExpr>(ICE->getSubExpr())) {
+        if (auto *me = dyn_cast<MemberExpr>(cc->getCallee())) {
+          if (isViewLike(me->getBase()->getType())) {
+            if (auto *sr = dyn_cast<NamedDecl>(me->getMemberDecl())) {
+              if (sr->getIdentifier() && sr->getName() == "extent") {
+                if (auto *mte = dyn_cast<MaterializeTemporaryExpr>(cc->getArg(0))) {
+                  if (dyn_cast<ImplicitCastExpr>(mte->getSubExpr())) {
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     child->dump();
     llvm::errs() << "cleanup not handled\n";
   }
@@ -5582,24 +5620,46 @@ bool MLIRASTConsumer::isViewLike(const clang::Decl *decl) {
   return false;
 }
 
-mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
-                                        bool allowMerge) {
-  // ETP:  change my_vector to a memref instead of memref<struct<...>>
-  if (isViewLike(qt)) {
-    if (implicitRef)
-      *implicitRef = false;
-    // get the rank
-    int rank = -1;
-    if (const RecordType *RT = dyn_cast<RecordType>(qt->getUnqualifiedDesugaredType())) {
-      if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
-        for (Decl *decl : CXRD->decls()) {
-          if (VarDecl *varDecl = dyn_cast<clang::VarDecl>(decl)) {
-            if (varDecl->getNameAsString() == "rank") {
+// ETP:  Get the rank
+// Note, this depends on the internal view implementation by extracting the
+// rank variable.  A Better approach long-term would likely be to process the
+// View template parameters, which doesn't require knowledge of the View
+// implementation.  This will also be needed to extract static dimensions.
+int64_t MLIRASTConsumer::getViewRank(clang::QualType qt) {
+  int64_t rank = -1;
+  if (const RecordType *RT = dyn_cast<RecordType>(qt->getUnqualifiedDesugaredType())) {
+    if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
+      for (Decl *decl : CXRD->decls()) {
+        if (VarDecl *varDecl = dyn_cast<clang::VarDecl>(decl)) {
+          if (varDecl->getNameAsString() == "rank" ) {
+
+            // rank as a integral_const<>::value
+            if (const auto *RT2 = varDecl->getType()->getAs<RecordType>()) {
+              if (const auto *CXRD2 = dyn_cast<CXXRecordDecl>(RT2->getDecl())) {
+                for (Decl *decl2 : CXRD2->decls()) {
+                  if (VarDecl *varDecl2 = dyn_cast<clang::VarDecl>(decl2)) {
+                    if (varDecl2->getNameAsString() == "value" ) {
+                      if (const Expr *init = varDecl2->getInit()) {
+                        Expr::EvalResult val;
+                        if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
+                          if (val.Val.isInt()) {
+                            rank = val.Val.getInt().getExtValue();
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // rank as a int (of any form)
+            else if (varDecl->getType().getTypePtr()->isIntegralType(varDecl->getASTContext())) {
               if (const Expr *init = varDecl->getInit()) {
                 Expr::EvalResult val;
                 if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
                   if (val.Val.isInt()) {
-                    rank = val.Val.getInt().getSExtValue(); // assumes signed
+                    rank = val.Val.getInt().getExtValue();
                   }
                 }
               }
@@ -5608,6 +5668,18 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
         }
       }
     }
+  }
+
+  return rank;
+}
+
+mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
+                                        bool allowMerge) {
+  // ETP:  change View to a memref instead of memref<struct<...>>
+  if (isViewLike(qt)) {
+    if (implicitRef)
+      *implicitRef = false;
+    uint64_t rank = getViewRank(qt);
     assert(rank > 0);
     std::vector<int64_t> shape(rank, ShapedType::kDynamic);
     ArrayRef<int64_t> shape_ref(shape.data(),rank);
@@ -6027,6 +6099,9 @@ bool MLIRScanner::isViewLike(clang::Expr *expr) {
 }
 bool MLIRScanner::isViewLike(const clang::Decl *decl) {
   return Glob.isViewLike(decl);
+}
+int64_t MLIRScanner::getViewRank(clang::QualType qt) {
+  return Glob.getViewRank(qt);
 }
 
 mlir::Type MLIRScanner::getMLIRType(clang::QualType t) {
