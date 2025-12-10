@@ -2124,256 +2124,44 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
       }
     }
     else {
-      // TODO
+      // TODO: extract bounds from RangePolicy struct
     }
     mlir::Value step = getConstantIndex(1);
     // Evaluate the lambda/functor expression outside of the parallel
-    mlir::Value functorOrLambdaMLIR = Visit(functorOrLambda).getValue(loc, builder);
-    llvm::errs() << "Hello from VisitKokkosParallelFor, the lambda/functor value:\n";
+    auto functorOrLambdaMLIR = Visit(functorOrLambda);
+    llvm::errs() << "The clang type of the lambda again:\n";
+    functorOrLambda->getType()->dump();
+    CXXRecordDecl* lambdaDecl = functorOrLambda->getType()->getAsCXXRecordDecl();
+    assert(lambdaDecl && "Expect type of functor/lambda object to be a CXXRecordDecl!");
+    CXXMethodDecl* lambdaOperator = lambdaDecl->getLambdaCallOperator();
+    llvm::errs() << "Its lambda call operator: " << lambdaOperator << '\n';
+    auto lambdaCallee = EmitDirectCallee(lambdaOperator);
+    llvm::errs() << "Lambda call operator in MLIR: " << lambdaCallee.getSymName() << "\n";
     // Build an scf.parallel
     builder.create<scf::ParallelOp>(
         loc, lowerBound, upperBound, step,
-        [&](OpBuilder& nestedBuilder, Location, ValueRange iv) {
-          // Generate a call to functorOrLambda, with iv (range of length 1) as the argument
-
+        [&](OpBuilder& nestedBuilder, Location, ValueRange ivs) {
+          // Generate a call to lambda.
+          // Arguments are the pointer to lambda object itself, and ivs (range of length 1).
+          SmallVector<mlir::Value> args;
+          args.push_back(functorOrLambdaMLIR.val);
+          size_t numIVs = ivs.size();
+          assert(numIVs == lambdaCallee.getArgumentTypes().size() - 1);
+          for(size_t i = 0; i < numIVs; i++) {
+            Value iv = ivs[i];
+            // Get the type expected by lambda body for this argument.
+            // Have to cast if it's not index.
+            mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
+            if(paramType.isIndex()) {
+              // No need to cast
+              args.push_back(iv);
+            }
+            else {
+              args.push_back(builder.create<arith::IndexCastOp>(loc, paramType, iv).getResult());
+            }
+          }
+          (void) builder.create<CallOp>(loc, lambdaCallee, args);
         });
-
-//      mlir::Value fn = Visit(expr->getCallee()).getValue(loc, builder);
-//      if (auto MT = dyn_cast<MemRefType>(fn.getType())) {
-//        fn = builder.create<polygeist::Memref2PointerOp>(
-//            loc, LLVM::LLVMPointerType::get(MT.getElementType(), 0), fn);
-//      }
-//      auto PTF = fn.getType()
-//                     .cast<LLVM::LLVMPointerType>()
-//                     .getElementType()
-//                     .cast<LLVM::LLVMFunctionType>();
-//      SmallVector<mlir::Type, 1> argtys;
-//      bool needsChange = false;
-//      for (auto FT : PTF.getParams()) {
-//        if (auto mt = dyn_cast<MemRefType>(FT)) {
-//          argtys.push_back(LLVM::LLVMPointerType::get(mt.getElementType(), 0));
-//          needsChange = true;
-//        } else
-//          argtys.push_back(FT);
-//      }
-//      auto rt = PTF.getReturnType();
-//      if (auto mt = dyn_cast<MemRefType>(rt)) {
-//        rt = LLVM::LLVMPointerType::get(mt.getElementType(), 0);
-//        needsChange = true;
-//      }
-//      if (needsChange)
-//        fn = builder.create<LLVM::BitcastOp>(
-//            loc,
-//            LLVM::LLVMPointerType::get(
-//                LLVM::LLVMFunctionType::get(rt, argtys, PTF.isVarArg()), 0),
-//            fn);
-//
-//      args.push_back(fn);
-//      auto CT = expr->getType();
-//      // if (isReference)
-//      //  CT = Glob.CGM.getContext().getLValueReferenceType(CT);
-//      SmallVector<mlir::Type> RTs = {rt};
-//      // getMLIRType(CT)};
-//
-//      auto ft = args[0]
-//                    .getType()
-//                    .cast<LLVM::LLVMPointerType>()
-//                    .getElementType()
-//                    .cast<LLVM::LLVMFunctionType>();
-//      auto ETy = expr->getCallee()->getType()->getUnqualifiedDesugaredType();
-//      ETy = cast<clang::PointerType>(ETy)
-//                ->getPointeeType()
-//                ->getUnqualifiedDesugaredType();
-//      auto CFT = dyn_cast<clang::FunctionProtoType>(ETy);
-//      std::vector<clang::QualType> types;
-//      if (CFT) {
-//        for (auto t : CFT->getParamTypes())
-//          types.push_back(t);
-//      } else {
-//        assert(isa<clang::FunctionNoProtoType>(ETy));
-//      }
-//
-//      auto ETy2 = ETy->getCanonicalTypeUnqualified();
-//
-//      const clang::CodeGen::CGFunctionInfo *FI;
-//      if (const FunctionProtoType *FPT = dyn_cast<FunctionProtoType>(ETy2)) {
-//        FI = &Glob.CGM.getTypes().arrangeFreeFunctionType(
-//            CanQual<FunctionProtoType>::CreateUnsafe(QualType(FPT, 0)));
-//      } else {
-//        const FunctionNoProtoType *FNPT = cast<FunctionNoProtoType>(ETy2);
-//        FI = &Glob.CGM.getTypes().arrangeFreeFunctionType(
-//            CanQual<FunctionNoProtoType>::CreateUnsafe(QualType(FNPT, 0)));
-//      }
-//
-//      int i = 0;
-//      for (auto *a : expr->arguments()) {
-//        bool isRef = false;
-//        bool isArray = false;
-//        if (i < types.size()) {
-//          isRef = types[i]->isReferenceType();
-//          // auto inf = FI->arguments()[i].info;
-//          // isRef |= inf.isIndirect();
-//          Glob.getMLIRType(types[i], &isArray);
-//          isRef |= isArray;
-//        }
-//
-//        auto sub = Visit(a);
-//        mlir::Value v;
-//        if (isRef) {
-//          if (!sub.isReference) {
-//            OpBuilder abuilder(builder.getContext());
-//            abuilder.setInsertionPointToStart(allocationScope);
-//            auto one = abuilder.create<ConstantIntOp>(loc, 1, 64);
-//            auto alloc = abuilder.create<mlir::LLVM::AllocaOp>(
-//                loc, LLVM::LLVMPointerType::get(sub.val.getType()), one, 0);
-//            ValueCategory(alloc, /*isRef*/ true)
-//                .store(loc, builder, sub, /*isArray*/ false);
-//            sub = ValueCategory(alloc, /*isRef*/ true);
-//          }
-//          assert(sub.isReference);
-//          v = sub.val;
-//        } else {
-//          v = sub.getValue(loc, builder);
-//        }
-//        if (i < FI->arg_size()) {
-//          // TODO expand full calling conv
-//          /*
-//          auto inf = FI->arguments()[i].info;
-//          if (inf.isIgnore() || inf.isInAlloca()) {
-//            i++;
-//            continue;
-//          }
-//          if (inf.isExpand()) {
-//            i++;
-//            continue;
-//          }
-//          */
-//        }
-//        i++;
-//        if (auto mt = dyn_cast<MemRefType>(v.getType())) {
-//          v = builder.create<polygeist::Memref2PointerOp>(
-//              loc, LLVM::LLVMPointerType::get(mt.getElementType(), 0), v);
-//        }
-//        args.push_back(v);
-//      }
-//      if (RTs[0].isa<mlir::NoneType>() || RTs[0].isa<LLVM::LLVMVoidType>())
-//        RTs.clear();
-//      else
-//        assert(RTs[0] == ft.getReturnType());
-//
-//      mlir::Block::iterator oldpoint;
-//      mlir::Block *oldblock = nullptr;
-//
-//      if (auto *CU = dyn_cast<CUDAKernelCallExpr>(expr)) {
-//        auto l0 = Visit(CU->getConfig()->getArg(0));
-//        assert(l0.isReference);
-//        mlir::Value val = l0.val;
-//        mlir::Value blocks[3];
-//        if (auto MT = dyn_cast<MemRefType>(val.getType())) {
-//          if (MT.getElementType().isa<LLVM::LLVMStructType>() &&
-//              MT.getShape().size() == 1) {
-//            val = builder.create<polygeist::Memref2PointerOp>(
-//                loc,
-//                LLVM::LLVMPointerType::get(MT.getElementType(),
-//                                           MT.getMemorySpaceAsInt()),
-//                val);
-//          }
-//        }
-//        for (int i = 0; i < 3; i++) {
-//          if (auto MT = dyn_cast<MemRefType>(val.getType())) {
-//            mlir::Value idx[] = {getConstantIndex(0), getConstantIndex(i)};
-//            assert(MT.getShape().size() == 2);
-//            blocks[i] = builder.create<IndexCastOp>(
-//                loc, mlir::IndexType::get(builder.getContext()),
-//                builder.create<mlir::memref::LoadOp>(loc, val, idx));
-//          } else {
-//            mlir::Value idx[] = {
-//                builder.create<arith::ConstantIntOp>(loc, 0, 32),
-//                builder.create<arith::ConstantIntOp>(loc, i, 32)};
-//            auto PT = val.getType().cast<LLVM::LLVMPointerType>();
-//            auto ET =
-//                PT.getElementType().cast<LLVM::LLVMStructType>().getBody()[i];
-//            blocks[i] = builder.create<IndexCastOp>(
-//                loc, mlir::IndexType::get(builder.getContext()),
-//                builder.create<LLVM::LoadOp>(
-//                    loc,
-//                    builder.create<LLVM::GEPOp>(
-//                        loc,
-//                        LLVM::LLVMPointerType::get(ET, PT.getAddressSpace()),
-//                        val, idx)));
-//          }
-//        }
-//
-//        auto t0 = Visit(CU->getConfig()->getArg(1));
-//        assert(t0.isReference);
-//        mlir::Value threads[3];
-//        val = t0.val;
-//        if (auto MT = dyn_cast<MemRefType>(val.getType())) {
-//          if (MT.getElementType().isa<LLVM::LLVMStructType>() &&
-//              MT.getShape().size() == 1) {
-//            val = builder.create<polygeist::Memref2PointerOp>(
-//                loc,
-//                LLVM::LLVMPointerType::get(MT.getElementType(),
-//                                           MT.getMemorySpaceAsInt()),
-//                val);
-//          }
-//        }
-//        for (int i = 0; i < 3; i++) {
-//          if (auto MT = dyn_cast<MemRefType>(val.getType())) {
-//            mlir::Value idx[] = {getConstantIndex(0), getConstantIndex(i)};
-//            assert(MT.getShape().size() == 2);
-//            threads[i] = builder.create<IndexCastOp>(
-//                loc, mlir::IndexType::get(builder.getContext()),
-//                builder.create<mlir::memref::LoadOp>(loc, val, idx));
-//          } else {
-//            mlir::Value idx[] = {
-//                builder.create<arith::ConstantIntOp>(loc, 0, 32),
-//                builder.create<arith::ConstantIntOp>(loc, i, 32)};
-//            auto PT = val.getType().cast<LLVM::LLVMPointerType>();
-//            auto ET =
-//                PT.getElementType().cast<LLVM::LLVMStructType>().getBody()[i];
-//            threads[i] = builder.create<IndexCastOp>(
-//                loc, mlir::IndexType::get(builder.getContext()),
-//                builder.create<LLVM::LoadOp>(
-//                    loc,
-//                    builder.create<LLVM::GEPOp>(
-//                        loc,
-//                        LLVM::LLVMPointerType::get(ET, PT.getAddressSpace()),
-//                        val, idx)));
-//          }
-//        }
-//        mlir::Value stream = nullptr;
-//        SmallVector<mlir::Value, 1> asyncDependencies;
-//        if (3 < CU->getConfig()->getNumArgs() &&
-//            !isa<CXXDefaultArgExpr>(CU->getConfig()->getArg(3))) {
-//          stream = Visit(CU->getConfig()->getArg(3)).getValue(loc, builder);
-//          stream = builder.create<polygeist::StreamToTokenOp>(
-//              loc, builder.getType<gpu::AsyncTokenType>(), stream);
-//          assert(stream);
-//          asyncDependencies.push_back(stream);
-//        }
-//        auto op = builder.create<mlir::gpu::LaunchOp>(
-//            loc, blocks[0], blocks[1], blocks[2], threads[0], threads[1],
-//            threads[2],
-//            /*dynamic shmem size*/ nullptr,
-//            /*token type*/ stream ? stream.getType() : nullptr,
-//            /*dependencies*/ asyncDependencies);
-//        oldpoint = builder.getInsertionPoint();
-//        oldblock = builder.getInsertionBlock();
-//        builder.setInsertionPointToStart(&op.getRegion().front());
-//      }
-//
-//      called = builder.create<mlir::LLVM::CallOp>(loc, RTs, args).getResult();
-//      if (PTF.getReturnType() != ft.getReturnType()) {
-//        called = builder.create<polygeist::Pointer2MemrefOp>(
-//            loc, PTF.getReturnType(), called);
-//      }
-//
-//      if (oldblock) {
-//        builder.create<gpu::TerminatorOp>(loc);
-//        builder.setInsertionPoint(oldblock, oldpoint);
-//        return ValueCategory();
-//      }
   }
 }
 

@@ -6,7 +6,11 @@ extern "C" float lambda_thing(float x, float y)
   {
     return x + y * z;
   };
-  return f(x);
+  float sum = 0;
+  for(int i = 0; i < 10; i++) {
+    sum += f(i);
+  }
+  return sum;
 }
 
 int main(int argc, char* argv[])

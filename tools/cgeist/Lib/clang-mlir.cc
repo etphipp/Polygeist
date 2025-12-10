@@ -1241,6 +1241,8 @@ ValueCategory MLIRScanner::VisitLambdaExpr(clang::LambdaExpr *expr) {
   // FieldDecl *ThisCapture = nullptr;
 
   // expr->getLambdaClass()->getCaptureFields(InnerCaptures, ThisCapture);
+  llvm::errs() << "<><><> Hello from VisitLambdaExpr: expr's type:\n";
+  expr->getType()->dump();
   auto loc = getMLIRLocation(expr->getExprLoc());
 
   bool LLVMABI = false;
