@@ -1,0 +1,72 @@
+CompoundStmt 0x7f1668cbea60
+|-DeclStmt 0x7f1668d1c300
+| `-VarDecl 0x7f1668d189f8  used m 'int' cinit
+|   `-ExprWithCleanups 0x7f1668d1c2e8 'int'
+|     `-ImplicitCastExpr 0x7f1668d1c2d0 'int' <IntegralCast>
+|       `-CXXMemberCallExpr 0x7f1668d1bfc8 'std::enable_if_t<std::is_integral_v<int>, size_t>':'unsigned long'
+|         |-MemberExpr 0x7f1668d19780 '<bound member function type>' .extent 0x7f1668d19678
+|         | `-DeclRefExpr 0x7f1668d18a60 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f1668d924f0 'v' 'const vector':'const class Kokkos::View<double *>'
+|         `-MaterializeTemporaryExpr 0x7f1668d1c008 'const int' lvalue
+|           `-ImplicitCastExpr 0x7f1668d1bff0 'const int' <NoOp>
+|             `-IntegerLiteral 0x7f1668d18ad8 'int' 0
+`-ExprWithCleanups 0x7f1668cbea48 'void'
+  `-CallExpr 0x7f1668cbe8e0 'void'
+    |-ImplicitCastExpr 0x7f1668cbe8c8 'void (*)(const size_t, const class (lambda at simple_pfor.cpp:10:5) &)' <FunctionToPointerDecay>
+    | `-DeclRefExpr 0x7f1668cbe838 'void (const size_t, const class (lambda at simple_pfor.cpp:10:5) &)' lvalue Function 0x7f1668cbe728 'parallel_for' 'void (const size_t, const class (lambda at simple_pfor.cpp:10:5) &)' (FunctionTemplate 0x7f166942c1c0 'parallel_for')
+    |   `-NestedNameSpecifier Namespace 0x7f1668d90578 'Kokkos'
+    |-ImplicitCastExpr 0x7f1668cbe928 'size_t':'unsigned long' <IntegralCast>
+    | `-ImplicitCastExpr 0x7f1668cbe910 'int' <LValueToRValue>
+    |   `-DeclRefExpr 0x7f1668d1c3c0 'int' lvalue Var 0x7f1668d189f8 'm' 'int'
+    `-MaterializeTemporaryExpr 0x7f1668cbe958 'const class (lambda at simple_pfor.cpp:10:5)' lvalue
+      `-ImplicitCastExpr 0x7f1668cbe940 'const class (lambda at simple_pfor.cpp:10:5)' <NoOp>
+        `-CXXBindTemporaryExpr 0x7f1668cbb758 'class (lambda at simple_pfor.cpp:10:5)' (CXXTemporary 0x7f1668cbb758)
+          `-LambdaExpr 0x7f1668cbb6f0 'class (lambda at simple_pfor.cpp:10:5)'
+            |-CXXRecordDecl 0x7f1668d1c3e0  implicit class definition
+            | |-DefinitionData lambda standard_layout can_const_default_init
+            | | |-DefaultConstructor
+            | | |-CopyConstructor simple non_trivial has_const_param needs_overload_resolution implicit_has_const_param
+            | | |-MoveConstructor exists simple non_trivial needs_overload_resolution
+            | | |-CopyAssignment non_trivial has_const_param needs_overload_resolution implicit_has_const_param
+            | | |-MoveAssignment needs_overload_resolution
+            | | `-Destructor simple non_trivial needs_overload_resolution
+            | |-CXXMethodDecl 0x7f1668d1c520  used constexpr operator() 'void (int) const' inline
+            | | |-ParmVarDecl 0x7f1668d1c5f0  used i 'int'
+            | | `-CompoundStmt 0x7f1668d1eac0
+            | |   `-BinaryOperator 0x7f1668d1eaa0 'double' lvalue '='
+            | |     |-CXXOperatorCallExpr 0x7f1668d1ea18 'double' lvalue '()'
+            | |     | |-ImplicitCastExpr 0x7f1668d1e9e8 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (*)(int) const' <FunctionToPointerDecay>
+            | |     | | `-DeclRefExpr 0x7f1668d1e970 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const' lvalue CXXMethod 0x7f1668d1d420 'operator()' 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const'
+            | |     | |-DeclRefExpr 0x7f1668d1c6c8 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f1668d924f0 'v' 'const vector':'const class Kokkos::View<double *>' refers_to_enclosing_variable_or_capture
+            | |     | `-ImplicitCastExpr 0x7f1668d1ea00 'int' <LValueToRValue>
+            | |     |   `-DeclRefExpr 0x7f1668d1c6e8 'int' lvalue ParmVar 0x7f1668d1c5f0 'i' 'int'
+            | |     `-ImplicitCastExpr 0x7f1668d1ea88 'double' <IntegralToFloating>
+            | |       `-ImplicitCastExpr 0x7f1668d1ea70 'int' <LValueToRValue>
+            | |         `-DeclRefExpr 0x7f1668d1ea50 'int' lvalue ParmVar 0x7f1668d1c5f0 'i' 'int'
+            | |-FieldDecl 0x7f1668cba600  implicit referenced 'const vector':'const class Kokkos::View<double *>'
+            | |-CXXConstructorDecl 0x7f1668cbabc0  implicit used (lambda at simple_pfor.cpp:10:5) 'void (const (lambda at simple_pfor.cpp:10:5) &) noexcept(false)' inline default
+            | | |-ParmVarDecl 0x7f1668cbacd8  used 'const (lambda at simple_pfor.cpp:10:5) &'
+            | | |-CXXCtorInitializer Field 0x7f1668cba600 '' 'const vector':'const class Kokkos::View<double *>'
+            | | | `-CXXConstructExpr 0x7f1668869af0 'const vector':'const class Kokkos::View<double *>' 'void (const View<double *> &)'
+            | | |   `-MemberExpr 0x7f1668868938 'const vector':'const class Kokkos::View<double *>' lvalue . 0x7f1668cba600
+            | | |     `-DeclRefExpr 0x7f1668868918 'const (lambda at simple_pfor.cpp:10:5)':'const class (lambda at simple_pfor.cpp:10:5)' lvalue ParmVar 0x7f1668cbacd8 '' 'const (lambda at simple_pfor.cpp:10:5) &'
+            | | `-CompoundStmt 0x7f1668869b48
+            | |-CXXConstructorDecl 0x7f1668cbb268  implicit (lambda at simple_pfor.cpp:10:5) 'void ((lambda at simple_pfor.cpp:10:5) &&)' inline default noexcept-unevaluated 0x7f1668cbb268
+            | | `-ParmVarDecl 0x7f1668cbb388  '(lambda at simple_pfor.cpp:10:5) &&'
+            | |-CXXMethodDecl 0x7f1668cbb468  implicit operator= '(lambda at simple_pfor.cpp:10:5) &(const (lambda at simple_pfor.cpp:10:5) &)' inline default_delete noexcept-unevaluated 0x7f1668cbb468
+            | | `-ParmVarDecl 0x7f1668cbb578  'const (lambda at simple_pfor.cpp:10:5) &'
+            | `-CXXDestructorDecl 0x7f1668cbb600  implicit used ~(lambda at simple_pfor.cpp:10:5) 'void (void) noexcept' inline default
+            |   `-CompoundStmt 0x7f1668cbb740
+            |-CXXConstructExpr 0x7f1668cba5c0 'const vector':'const class Kokkos::View<double *>' 'void (const View<double *> &)'
+            | `-DeclRefExpr 0x7f1668d1ebf0 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f1668d924f0 'v' 'const vector':'const class Kokkos::View<double *>'
+            `-CompoundStmt 0x7f1668d1eac0
+              `-BinaryOperator 0x7f1668d1eaa0 'double' lvalue '='
+                |-CXXOperatorCallExpr 0x7f1668d1ea18 'double' lvalue '()'
+                | |-ImplicitCastExpr 0x7f1668d1e9e8 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (*)(int) const' <FunctionToPointerDecay>
+                | | `-DeclRefExpr 0x7f1668d1e970 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const' lvalue CXXMethod 0x7f1668d1d420 'operator()' 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const'
+                | |-DeclRefExpr 0x7f1668d1c6c8 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f1668d924f0 'v' 'const vector':'const class Kokkos::View<double *>' refers_to_enclosing_variable_or_capture
+                | `-ImplicitCastExpr 0x7f1668d1ea00 'int' <LValueToRValue>
+                |   `-DeclRefExpr 0x7f1668d1c6e8 'int' lvalue ParmVar 0x7f1668d1c5f0 'i' 'int'
+                `-ImplicitCastExpr 0x7f1668d1ea88 'double' <IntegralToFloating>
+                  `-ImplicitCastExpr 0x7f1668d1ea70 'int' <LValueToRValue>
+                    `-DeclRefExpr 0x7f1668d1ea50 'int' lvalue ParmVar 0x7f1668d1c5f0 'i' 'int'
+
