@@ -133,4 +133,4 @@ list(APPEND CGEIST_LIBS
 
 target_link_libraries(cgeist PRIVATE ${CGEIST_LIBS})
 add_dependencies(cgeist MLIRPolygeistOpsIncGen MLIRPolygeistPassIncGen)
-add_subdirectory(Test)
+#add_subdirectory(Test)

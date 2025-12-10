@@ -603,6 +603,11 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     }
   */
 
+  llvm::errs() << "Hello from VisitCallExpr!\n";
+  llvm::errs() << "Callee:\n";
+  expr->getCallee()->dump();
+  llvm::errs() << "Has " << expr->getNumArgs() << "args.\n";
+
   auto valEmitted = EmitGPUCallExpr(expr);
   if (valEmitted.second)
     return valEmitted.first;
@@ -659,6 +664,22 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
 
   if (auto *ps = dyn_cast<CXXPseudoDestructorExpr>(expr->getCallee())) {
     return Visit(ps);
+  }
+
+  // Check for functions in the Kokkos namespace
+  if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee())) {
+    if (auto *dre = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
+      if (auto fd = dyn_cast<FunctionDecl>(dre->getDecl())) {
+        if (fd->getQualifiedNameAsString() == "Kokkos::parallel_for") {
+          VisitKokkosParallelFor(expr);
+          return ValueCategory();
+        }
+        if (fd->getQualifiedNameAsString() == "Kokkos::parallel_reduce") {
+          VisitKokkosParallelReduce(expr);
+          return ValueCategory();
+        }
+      }
+    }
   }
 
   if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee()))
@@ -2048,3 +2069,13 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
   return CallHelper(tocall, objType, args, expr->getType(),
                     expr->isLValue() || expr->isXValue(), expr);
 }
+
+void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
+  llvm::errs() << "!!! Emitting Kokkos::parallel_for!\n";
+}
+
+ValueCategory MLIRScanner::VisitKokkosParallelReduce(clang::CallExpr* expr) {
+  llvm::errs() << "!!! Emitting Kokkos::parallel_reduce!\n";
+  return ValueCategory();
+}
+

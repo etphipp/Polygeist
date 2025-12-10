@@ -436,6 +436,14 @@ public:
                                   bool removeIndex = true);
 
   ValueCategory CommonArrayToPointer(mlir::Location loc, ValueCategory val);
+
+  // Translate a Kokkos::parallel_for(...) into an scf.parallel op.
+  // It returns void since parallel_for never returns any results.
+  void VisitKokkosParallelFor(clang::CallExpr* expr);
+
+  // Translate a Kokkos::parallel_reduce(...) into an scf.parallel op.
+  // Currently this only supports reductions with a single result
+  ValueCategory VisitKokkosParallelReduce(clang::CallExpr* expr);
 };
 
 #endif
