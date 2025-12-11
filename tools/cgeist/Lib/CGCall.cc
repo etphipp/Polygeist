@@ -2132,8 +2132,20 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
     llvm::errs() << "The clang type of the lambda again:\n";
     functorOrLambda->getType()->dump();
     CXXRecordDecl* lambdaDecl = functorOrLambda->getType()->getAsCXXRecordDecl();
+    llvm::errs() << "The lambda/functor decl: " << lambdaDecl->getName() << "\n";
     assert(lambdaDecl && "Expect type of functor/lambda object to be a CXXRecordDecl!");
     CXXMethodDecl* lambdaOperator = lambdaDecl->getLambdaCallOperator();
+    if(!lambdaOperator) {
+      // Look up the operator() method of lambdaDecl.
+      llvm::errs() << "Do not have a lambda (with getLambdaCallOperator), so looking up operator() in the functor.\n";
+      for(CXXMethodDecl* m : lambdaDecl->methods()) {
+        if(m->getOverloadedOperator() == clang::OO_Call) {
+          llvm::errs() << "  Found operator()!\n";
+          lambdaOperator = m;
+          break;
+        }
+      }
+    }
     llvm::errs() << "Its lambda call operator: " << lambdaOperator << '\n';
     auto lambdaCallee = EmitDirectCallee(lambdaOperator);
     llvm::errs() << "Lambda call operator in MLIR: " << lambdaCallee.getSymName() << "\n";
