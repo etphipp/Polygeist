@@ -202,6 +202,7 @@ private:
   std::map<int, mlir::Value> constants;
 
   mlir::Value castToIndex(mlir::Location loc, mlir::Value val);
+  mlir::Value castFromIndex(mlir::Location loc, mlir::Type type, mlir::Value val);
 
   mlir::Value getLLVM(Expr *E, bool isRef = false);
 

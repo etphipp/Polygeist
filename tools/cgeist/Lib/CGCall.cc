@@ -2115,13 +2115,7 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
       lowerBound = getConstantIndex(0);
       // policyOrUpperBound is some integer typed expression; evaluate and cast to index (if needed)
       mlir::Value upperBoundInteger = Visit(policyOrUpperBound).getValue(loc, builder);
-      if(upperBoundInteger.getType().isIndex()) {
-        upperBound = upperBoundInteger;
-      }
-      else { 
-        upperBound = builder.create<IndexCastOp>(
-            loc, mlir::IndexType::get(builder.getContext()), upperBoundInteger);
-      }
+      upperBound = castToIndex(loc, upperBoundInteger);
     }
     else {
       // TODO: extract bounds from RangePolicy struct
@@ -2164,13 +2158,7 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
             // Get the type expected by lambda body for this argument.
             // Have to cast if it's not index.
             mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
-            if(paramType.isIndex()) {
-              // No need to cast
-              args.push_back(iv);
-            }
-            else {
-              args.push_back(builder.create<arith::IndexCastOp>(loc, paramType, iv).getResult());
-            }
+            args.push_back(castFromIndex(loc, paramType, iv));
           }
           (void) builder.create<CallOp>(loc, lambdaCallee, args);
         });

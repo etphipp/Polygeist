@@ -1514,6 +1514,14 @@ mlir::Value MLIRScanner::castToIndex(mlir::Location loc, mlir::Value val) {
       loc, mlir::IndexType::get(val.getContext()), val);
 }
 
+mlir::Value MLIRScanner::castFromIndex(mlir::Location loc, mlir::Type type, mlir::Value val) {
+  assert(val && "Expect non-null value");
+
+  if(val.getType() == type) return val;
+  return builder.create<arith::IndexCastOp>(
+      loc, type, val);
+}
+
 ValueCategory
 MLIRScanner::VisitCXXScalarValueInitExpr(clang::CXXScalarValueInitExpr *expr) {
   auto loc = getMLIRLocation(expr->getExprLoc());
