@@ -30,6 +30,7 @@ add_clang_executable(cgeist
   Lib/IfScope.cc
   Lib/TypeUtils.cc
   Lib/CGCall.cc 
+  Lib/kokkos-utils.cc
 )
 if(POLYGEIST_ENABLE_CUDA)
   target_compile_definitions(cgeist

@@ -12,6 +12,7 @@
 #include "mlir/Dialect/GPU/IR/GPUDialect.h"
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "utils.h"
+#include "kokkos-utils.h"
 #include "clang/Basic/Builtins.h"
 
 #define DEBUG_TYPE "CGCall"
@@ -2096,18 +2097,31 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
   // The label is ignored when generating the MLIR.
   Expr* policyOrUpperBound = nullptr;
   Expr* functorOrLambda = nullptr;
-  assert((expr->getNumArgs() == 2 || expr->getNumArgs() == 3) && "Kokkos::parallel_for expects 2 or 3 arguments.");
-  if(expr->getNumArgs() == 2) {
-    policyOrUpperBound = expr->getArg(0);
-    functorOrLambda = expr->getArg(1);
-  }
-  else if(expr->getNumArgs() == 3) {
+  // parallel_for can have hidden default parameters for SFINAE, which we want to ignore here.
+  if(isStringLike(expr->getArg(0)->getType().getTypePtr())) {
+    // Have a label
     policyOrUpperBound = expr->getArg(1);
     functorOrLambda = expr->getArg(2);
   }
+  else {
+    policyOrUpperBound = expr->getArg(0);
+    functorOrLambda = expr->getArg(1);
+  }
   // Figure out what kind of policy we have
   bool iteratingToInteger = policyOrUpperBound->getType()->isIntegerType();
-  bool isRangePolicy = false; // TODO
+  bool isRangePolicy = false;
+  bool isMDRangePolicy = false;
+  if(!iteratingToInteger) {
+    std::string policyStruct = getStructName(policyOrUpperBound->getType().getTypePtr());
+    if(policyStruct == "Kokkos::RangePolicy")
+      isRangePolicy = true;
+    else if(policyStruct == "Kokkos::MDRangePolicy")
+      isMDRangePolicy = true;
+  }
+  llvm::errs() << "@@@ Analyzing policy type.\n";
+  llvm::errs() << "The raw type is: ";
+  policyOrUpperBound->getType()->getUnqualifiedDesugaredType()->dump();
+  // If policyOrUpperBound has a struct/class type, check what kind of policy it is
   if(iteratingToInteger || isRangePolicy) {
     // 1D iteration space
     mlir::Value lowerBound, upperBound;
@@ -2118,7 +2132,17 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
       upperBound = castToIndex(loc, upperBoundInteger);
     }
     else {
-      // TODO: extract bounds from RangePolicy struct
+      llvm::errs() << "@@ It's a range policy.\n";
+      // Extract bounds from RangePolicy struct.
+      ValueCategory policy = Visit(policyOrUpperBound);
+      llvm::errs() << "All named fields in the RangePolicy:\n";
+      CXXRecordDecl* rangePolicyDecl = policyOrUpperBound->getType()->getAsCXXRecordDecl();
+      for(FieldDecl* fd : rangePolicyDecl->fields()) {
+        if(fd->getNameAsString() == "m_begin")
+          lowerBound = CommonFieldLookup(loc, policyOrUpperBound->getType(), fd, policy.val, false).val;
+        else if(fd->getNameAsString() == "m_end")
+          upperBound = CommonFieldLookup(loc, policyOrUpperBound->getType(), fd, policy.val, false).val;
+      }
     }
     mlir::Value step = getConstantIndex(1);
     // Evaluate the lambda/functor expression outside of the parallel

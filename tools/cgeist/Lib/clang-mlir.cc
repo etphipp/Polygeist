@@ -14,6 +14,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Target/LLVMIR/Import.h"
 #include "utils.h"
+#include "kokkos-utils.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/Basic/DiagnosticOptions.h"
@@ -5587,102 +5588,6 @@ static bool isRecursiveStruct(const clang::RecordType *RT) {
   return isRecursiveStructImpl(RT, seen);
 }
 
-bool MLIRASTConsumer::isViewLike(clang::QualType qt) {
-  if (auto RT = dyn_cast<clang::RecordType>(qt->getUnqualifiedDesugaredType())) {
-    return isViewLike(RT->getDecl());
-  }
-
-  // ETP: don't do this as it treats my_vector& the same as my_vector and prevents polygeist from
-  // wrapping the former inside another memref (which then causes other downstream problems).
-
-  // if (auto ET = dyn_cast<clang::LValueReferenceType>(qt->getUnqualifiedDesugaredType())) {
-  //   if (auto RT = dyn_cast<clang::RecordType>(ET->getPointeeType()->getUnqualifiedDesugaredType())) {
-  //     return isViewLike(RT->getDecl());
-  //   }
-  // }
-  return false;
-}
-
-bool MLIRASTConsumer::isViewLike(clang::Expr *expr) {
-  if (auto ce = dyn_cast<CXXConstructExpr>(expr)) {
-    if (auto *cd = ce->getConstructor()) {
-      return isViewLike(cd->getParent());
-    }
-  }
-  if (auto ie = dyn_cast<ImplicitCastExpr>(expr)) {
-    if (auto de = dyn_cast<DeclRefExpr>(ie->getSubExpr())) {
-      return isViewLike(de->getDecl()->getType());
-    }
-  }
-  if (auto de = dyn_cast<DeclRefExpr>(expr)) {
-    return isViewLike(de->getDecl()->getType());
-  }
-  return false;
-}
-
-bool MLIRASTConsumer::isViewLike(const clang::Decl *decl) {
-  if (auto CXRD = dyn_cast<CXXRecordDecl>(decl)) {
-    std::string name = CXRD->getQualifiedNameAsString();
-    if (name == "Kokkos::View") {
-      return true;
-    }
-  }
-  return false;
-}
-
-// ETP:  Get the rank
-// Note, this depends on the internal view implementation by extracting the
-// rank variable.  A Better approach long-term would likely be to process the
-// View template parameters, which doesn't require knowledge of the View
-// implementation.  This will also be needed to extract static dimensions.
-int64_t MLIRASTConsumer::getViewRank(clang::QualType qt) {
-  int64_t rank = -1;
-  if (const RecordType *RT = dyn_cast<RecordType>(qt->getUnqualifiedDesugaredType())) {
-    if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
-      for (Decl *decl : CXRD->decls()) {
-        if (VarDecl *varDecl = dyn_cast<clang::VarDecl>(decl)) {
-          if (varDecl->getNameAsString() == "rank" ) {
-
-            // rank as a integral_const<>::value
-            if (const auto *RT2 = varDecl->getType()->getAs<RecordType>()) {
-              if (const auto *CXRD2 = dyn_cast<CXXRecordDecl>(RT2->getDecl())) {
-                for (Decl *decl2 : CXRD2->decls()) {
-                  if (VarDecl *varDecl2 = dyn_cast<clang::VarDecl>(decl2)) {
-                    if (varDecl2->getNameAsString() == "value" ) {
-                      if (const Expr *init = varDecl2->getInit()) {
-                        Expr::EvalResult val;
-                        if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
-                          if (val.Val.isInt()) {
-                            rank = val.Val.getInt().getExtValue();
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            // rank as a int (of any form)
-            else if (varDecl->getType().getTypePtr()->isIntegralType(varDecl->getASTContext())) {
-              if (const Expr *init = varDecl->getInit()) {
-                Expr::EvalResult val;
-                if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
-                  if (val.Val.isInt()) {
-                    rank = val.Val.getInt().getExtValue();
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return rank;
-}
-
 mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
                                         bool allowMerge) {
   // ETP:  change View to a memref instead of memref<struct<...>>
@@ -5690,11 +5595,22 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
     if (implicitRef)
       *implicitRef = false;
     uint64_t rank = getViewRank(qt);
-    assert(rank > 0);
-    std::vector<int64_t> shape(rank, ShapedType::kDynamic);
-    ArrayRef<int64_t> shape_ref(shape.data(),rank);
-    return mlir::MemRefType::get(shape_ref, mlir::FloatType::getF64(module->getContext()));
+    auto elem = getViewElementType(qt);
+    assert(rank > 0); // TODO: anything special needed to handle rank-0 views?
+    SmallVector<int64_t> shape(rank, ShapedType::kDynamic);
+    auto elemMLIR = getMLIRType(clang::QualType(elem, 0), nullptr, true);
+    return mlir::MemRefType::get(shape, elemMLIR);
   }
+  // Represent RangePolicy and MDRangePolicy as an array of index storing iteration ranges.
+  // For example, with rank 2 MDRange: {i_begin, j_begin, i_end, j_end}
+  if (isSimplePolicyType(&*qt)) {
+    // Get the rank of the policy (number of dimensions in iteration space)
+    int policyRank = getPolicyRank(&*qt);
+    // Use an LLVM array 
+    return LLVM::LLVMArrayType::get(
+        mlir::IndexType::get(module->getContext()), 2 * policyRank);
+  }
+
   if (auto ET = dyn_cast<clang::ElaboratedType>(qt)) {
     return getMLIRType(ET->getNamedType(), implicitRef, allowMerge);
   }
@@ -6099,19 +6015,6 @@ mlir::func::FuncOp MLIRScanner::EmitDirectCallee(const FunctionDecl *FD) {
 
 mlir::Location MLIRScanner::getMLIRLocation(clang::SourceLocation loc) {
   return Glob.getMLIRLocation(loc);
-}
-
-bool MLIRScanner::isViewLike(clang::QualType t) {
-  return Glob.isViewLike(t);
-}
-bool MLIRScanner::isViewLike(clang::Expr *expr) {
-  return Glob.isViewLike(expr);
-}
-bool MLIRScanner::isViewLike(const clang::Decl *decl) {
-  return Glob.isViewLike(decl);
-}
-int64_t MLIRScanner::getViewRank(clang::QualType qt) {
-  return Glob.getViewRank(qt);
 }
 
 mlir::Type MLIRScanner::getMLIRType(clang::QualType t) {
