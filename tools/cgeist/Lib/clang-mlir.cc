@@ -5596,6 +5596,10 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
       *implicitRef = false;
     uint64_t rank = getViewRank(qt);
     auto elem = getViewElementType(qt);
+    if(!elem) {
+      llvm::errs() << "Failed to find view element type! Aborting...\n";
+      exit(1);
+    }
     assert(rank > 0); // TODO: anything special needed to handle rank-0 views?
     SmallVector<int64_t> shape(rank, ShapedType::kDynamic);
     auto elemMLIR = getMLIRType(clang::QualType(elem, 0), nullptr, true);

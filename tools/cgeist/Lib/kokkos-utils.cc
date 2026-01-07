@@ -101,67 +101,38 @@ int64_t getViewRank(clang::QualType qt) {
   return rank;
 }
 
-const clang::Type* getViewElementType(clang::QualType qt) {
-  llvm::errs() << "\n\n\n\n@#*$&@#(*$&  getViewElementType trying to find the non_const_value_type typedef.\n";
-  if (const RecordType *RT = dyn_cast<RecordType>(qt->getUnqualifiedDesugaredType())) {
+const clang::Type* getMemberTypedef(const clang::Type* t, std::string name)
+{
+  t = removeReferenceAndQualifiers(t);
+  if (const RecordType *RT = dyn_cast<RecordType>(t)) {
     if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
       for (Decl *decl : CXRD->decls()) {
         if(auto named = dyn_cast<clang::NamedDecl>(decl)) {
           if(named->getIdentifier() == nullptr) continue;
           if(auto typeDecl = dyn_cast<clang::TypeDecl>(decl)) {
-            llvm::errs() << "Have a typeDecl named: " << typeDecl->getName() << "\n";
-          }
-          else if(auto usingDecl = dyn_cast<clang::UsingDecl>(decl)) {
-            llvm::errs() << "Have a usingDecl named: " << usingDecl->getName() << "\n";
-          }
-          else {
-            llvm::errs() << "Have some other NamedDecl: " << named->getName() << "\n";
-          }
-        }
-
-        /*
-        if (VarDecl *varDecl = dyn_cast<clang::VarDecl>(decl)) {
-          if (varDecl->getNameAsString() == "rank" ) {
-
-            // rank as a integral_const<>::value
-            if (const auto *RT2 = varDecl->getType()->getAs<RecordType>()) {
-              if (const auto *CXRD2 = dyn_cast<CXXRecordDecl>(RT2->getDecl())) {
-                for (Decl *decl2 : CXRD2->decls()) {
-                  if (VarDecl *varDecl2 = dyn_cast<clang::VarDecl>(decl2)) {
-                    if (varDecl2->getNameAsString() == "value" ) {
-                      if (const Expr *init = varDecl2->getInit()) {
-                        Expr::EvalResult val;
-                        if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
-                          if (val.Val.isInt()) {
-                            rank = val.Val.getInt().getExtValue();
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            // rank as a int (of any form)
-            else if (varDecl->getType().getTypePtr()->isIntegralType(varDecl->getASTContext())) {
-              if (const Expr *init = varDecl->getInit()) {
-                Expr::EvalResult val;
-                if (init->EvaluateAsInt(val, varDecl->getASTContext())) {
-                  if (val.Val.isInt()) {
-                    rank = val.Val.getInt().getExtValue();
-                  }
-                }
-              }
+            if(typeDecl->getNameAsString() == name) {
+              return typeDecl->getTypeForDecl();
             }
           }
         }
-        */
       }
     }
   }
-  exit(0);
   return nullptr;
+}
+
+const clang::Type* getViewElementType(clang::QualType qt) {
+  const clang::Type* traitsType = getMemberTypedef(qt.getTypePtr(), "traits");
+  if(!traitsType) {
+    llvm::errs() << "Failed to find 'traits' member typedef of View\n";
+    return nullptr;
+  }
+  const clang::Type* valueType = getMemberTypedef(traitsType, "non_const_value_type");
+  if(!valueType) {
+    llvm::errs() << "Failed to find 'non_const_value_type' member typedef of View::traits\n";
+    return nullptr;
+  }
+  return valueType;
 }
 
 const clang::Type* removeReferenceAndQualifiers(const clang::Type* t) {

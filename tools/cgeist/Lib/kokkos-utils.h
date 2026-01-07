@@ -31,7 +31,10 @@ bool isViewLike(const clang::Decl *decl);
 // ETP:  Get the rank from a view type
 int64_t getViewRank(clang::QualType qt);
 
+// Get the (non-const) element type from a View type
 const clang::Type* getViewElementType(clang::QualType qt);
+
+const clang::Type* getMemberTypedef(const clang::Type* t, std::string name);
 
 // Get a version of t without qualifiers, sugaring and references.
 const clang::Type* removeReferenceAndQualifiers(const clang::Type* t);
