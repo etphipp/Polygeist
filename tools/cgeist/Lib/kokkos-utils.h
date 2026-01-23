@@ -7,6 +7,7 @@
 #include "ValueCategory.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/LLVMIR/LLVMTypes.h"
 #include "mlir/Dialect/LLVMIR/NVVMDialect.h"
@@ -46,12 +47,18 @@ std::string getStructName(const clang::Type* t);
 // is t a std::string (ref or value) or const char*?
 bool isStringLike(const clang::Type* t);
 
-// is t a RangePolicy or MDRangePolicy (at any level of nesting)?
+// is t a RangePolicy or MDRangePolicy?
+// TODO: support any level of nesting: [TeamThread, TeamVector, ThreadVector][Range, MDRange]
 bool isSimplePolicyType(const clang::Type* t);
 
 // Get number of dimensions from a RangePolicy or MDRangePolicy (any nesting level).
 // For example, RangePolicy<> is rank 1 and MDRangePolicy<Rank<N>> is rank N.
 int getPolicyRank(const clang::Type* t);
+
+// For given call, get the callee as a FuncOp from the same module (or null if there is none)
+mlir::func::FuncOp getCalledFunction(mlir::func::CallOp callOp);
+
+void inlineParallelLambdaCall(mlir::func::CallOp call);
 
 #endif
 

@@ -1,0 +1,77 @@
+CompoundStmt 0x7f6015556610
+|-DeclStmt 0x7f601562c300
+| `-VarDecl 0x7f60156289f8  used m 'int' cinit
+|   `-ExprWithCleanups 0x7f601562c2e8 'int'
+|     `-ImplicitCastExpr 0x7f601562c2d0 'int' <IntegralCast>
+|       `-CXXMemberCallExpr 0x7f601562bfc8 'std::enable_if_t<std::is_integral_v<int>, size_t>':'unsigned long'
+|         |-MemberExpr 0x7f6015629780 '<bound member function type>' .extent 0x7f6015629678
+|         | `-DeclRefExpr 0x7f6015628a60 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f60156a24f0 'v' 'const vector':'const class Kokkos::View<double *>'
+|         `-MaterializeTemporaryExpr 0x7f601562c008 'const int' lvalue
+|           `-ImplicitCastExpr 0x7f601562bff0 'const int' <NoOp>
+|             `-IntegerLiteral 0x7f6015628ad8 'int' 0
+`-ExprWithCleanups 0x7f60155565f8 'void'
+  `-CallExpr 0x7f6015556450 'void'
+    |-ImplicitCastExpr 0x7f6015556438 'void (*)(const class Kokkos::RangePolicy<> &, const class (lambda at pfor_rangepolicy.cpp:10:5) &, std::enable_if_t<is_execution_policy<RangePolicy<> >::value> *)' <FunctionToPointerDecay>
+    | `-DeclRefExpr 0x7f60155563a8 'void (const class Kokkos::RangePolicy<> &, const class (lambda at pfor_rangepolicy.cpp:10:5) &, std::enable_if_t<is_execution_policy<RangePolicy<> >::value> *)' lvalue Function 0x7f6015556268 'parallel_for' 'void (const class Kokkos::RangePolicy<> &, const class (lambda at pfor_rangepolicy.cpp:10:5) &, std::enable_if_t<is_execution_policy<RangePolicy<> >::value> *)' (FunctionTemplate 0x7f6015d76070 'parallel_for')
+    |   `-NestedNameSpecifier Namespace 0x7f60156a0578 'Kokkos'
+    |-MaterializeTemporaryExpr 0x7f60155564a0 'const Kokkos::RangePolicy<>':'const class Kokkos::RangePolicy<>' lvalue
+    | `-ImplicitCastExpr 0x7f6015556488 'const Kokkos::RangePolicy<>':'const class Kokkos::RangePolicy<>' <NoOp>
+    |   `-CXXBindTemporaryExpr 0x7f60156342a8 'Kokkos::RangePolicy<>':'class Kokkos::RangePolicy<>' (CXXTemporary 0x7f60156342a8)
+    |     `-CXXTemporaryObjectExpr 0x7f6015634150 'Kokkos::RangePolicy<>':'class Kokkos::RangePolicy<>' 'void (const int, const int)'
+    |       |-IntegerLiteral 0x7f601562c498 'int' 0
+    |       `-ImplicitCastExpr 0x7f6015633e70 'int' <LValueToRValue>
+    |         `-DeclRefExpr 0x7f601562c4b8 'int' lvalue Var 0x7f60156289f8 'm' 'int'
+    |-MaterializeTemporaryExpr 0x7f60155564d0 'const class (lambda at pfor_rangepolicy.cpp:10:5)' lvalue
+    | `-ImplicitCastExpr 0x7f60155564b8 'const class (lambda at pfor_rangepolicy.cpp:10:5)' <NoOp>
+    |   `-CXXBindTemporaryExpr 0x7f60155526c8 'class (lambda at pfor_rangepolicy.cpp:10:5)' (CXXTemporary 0x7f60155526c8)
+    |     `-LambdaExpr 0x7f6015552660 'class (lambda at pfor_rangepolicy.cpp:10:5)'
+    |       |-CXXRecordDecl 0x7f60156342c8  implicit class definition
+    |       | |-DefinitionData lambda standard_layout can_const_default_init
+    |       | | |-DefaultConstructor
+    |       | | |-CopyConstructor simple non_trivial has_const_param needs_overload_resolution implicit_has_const_param
+    |       | | |-MoveConstructor exists simple non_trivial needs_overload_resolution
+    |       | | |-CopyAssignment non_trivial has_const_param needs_overload_resolution implicit_has_const_param
+    |       | | |-MoveAssignment needs_overload_resolution
+    |       | | `-Destructor simple non_trivial needs_overload_resolution
+    |       | |-CXXMethodDecl 0x7f6015634410  used constexpr operator() 'void (int) const' inline
+    |       | | |-ParmVarDecl 0x7f60156344e0  used i 'int'
+    |       | | `-CompoundStmt 0x7f60156369b0
+    |       | |   `-BinaryOperator 0x7f6015636990 'double' lvalue '='
+    |       | |     |-CXXOperatorCallExpr 0x7f6015636908 'double' lvalue '()'
+    |       | |     | |-ImplicitCastExpr 0x7f60156368d8 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (*)(int) const' <FunctionToPointerDecay>
+    |       | |     | | `-DeclRefExpr 0x7f6015636860 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const' lvalue CXXMethod 0x7f6015635310 'operator()' 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const'
+    |       | |     | |-DeclRefExpr 0x7f60156345b8 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f60156a24f0 'v' 'const vector':'const class Kokkos::View<double *>' refers_to_enclosing_variable_or_capture
+    |       | |     | `-ImplicitCastExpr 0x7f60156368f0 'int' <LValueToRValue>
+    |       | |     |   `-DeclRefExpr 0x7f60156345d8 'int' lvalue ParmVar 0x7f60156344e0 'i' 'int'
+    |       | |     `-ImplicitCastExpr 0x7f6015636978 'double' <IntegralToFloating>
+    |       | |       `-ImplicitCastExpr 0x7f6015636960 'int' <LValueToRValue>
+    |       | |         `-DeclRefExpr 0x7f6015636940 'int' lvalue ParmVar 0x7f60156344e0 'i' 'int'
+    |       | |-FieldDecl 0x7f6015551570  implicit referenced 'const vector':'const class Kokkos::View<double *>'
+    |       | |-CXXConstructorDecl 0x7f6015551b30  implicit used (lambda at pfor_rangepolicy.cpp:10:5) 'void (const (lambda at pfor_rangepolicy.cpp:10:5) &) noexcept(false)' inline default
+    |       | | |-ParmVarDecl 0x7f6015551c48  used 'const (lambda at pfor_rangepolicy.cpp:10:5) &'
+    |       | | |-CXXCtorInitializer Field 0x7f6015551570 '' 'const vector':'const class Kokkos::View<double *>'
+    |       | | | `-CXXConstructExpr 0x7f6015170290 'const vector':'const class Kokkos::View<double *>' 'void (const View<double *> &)'
+    |       | | |   `-MemberExpr 0x7f601516f0d8 'const vector':'const class Kokkos::View<double *>' lvalue . 0x7f6015551570
+    |       | | |     `-DeclRefExpr 0x7f601516f0b8 'const (lambda at pfor_rangepolicy.cpp:10:5)':'const class (lambda at pfor_rangepolicy.cpp:10:5)' lvalue ParmVar 0x7f6015551c48 '' 'const (lambda at pfor_rangepolicy.cpp:10:5) &'
+    |       | | `-CompoundStmt 0x7f60151702e8
+    |       | |-CXXConstructorDecl 0x7f60155521d8  implicit (lambda at pfor_rangepolicy.cpp:10:5) 'void ((lambda at pfor_rangepolicy.cpp:10:5) &&)' inline default noexcept-unevaluated 0x7f60155521d8
+    |       | | `-ParmVarDecl 0x7f60155522f8  '(lambda at pfor_rangepolicy.cpp:10:5) &&'
+    |       | |-CXXMethodDecl 0x7f60155523d8  implicit operator= '(lambda at pfor_rangepolicy.cpp:10:5) &(const (lambda at pfor_rangepolicy.cpp:10:5) &)' inline default_delete noexcept-unevaluated 0x7f60155523d8
+    |       | | `-ParmVarDecl 0x7f60155524e8  'const (lambda at pfor_rangepolicy.cpp:10:5) &'
+    |       | `-CXXDestructorDecl 0x7f6015552570  implicit used ~(lambda at pfor_rangepolicy.cpp:10:5) 'void (void) noexcept' inline default
+    |       |   `-CompoundStmt 0x7f60155526b0
+    |       |-CXXConstructExpr 0x7f6015551530 'const vector':'const class Kokkos::View<double *>' 'void (const View<double *> &)'
+    |       | `-DeclRefExpr 0x7f6015636ae0 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f60156a24f0 'v' 'const vector':'const class Kokkos::View<double *>'
+    |       `-CompoundStmt 0x7f60156369b0
+    |         `-BinaryOperator 0x7f6015636990 'double' lvalue '='
+    |           |-CXXOperatorCallExpr 0x7f6015636908 'double' lvalue '()'
+    |           | |-ImplicitCastExpr 0x7f60156368d8 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (*)(int) const' <FunctionToPointerDecay>
+    |           | | `-DeclRefExpr 0x7f6015636860 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const' lvalue CXXMethod 0x7f6015635310 'operator()' 'std::enable_if_t<(Kokkos::Impl::always_true<int>::value && (1 == rank) && is_default_map && !is_layout_stride), reference_type> (int) const'
+    |           | |-DeclRefExpr 0x7f60156345b8 'const vector':'const class Kokkos::View<double *>' lvalue ParmVar 0x7f60156a24f0 'v' 'const vector':'const class Kokkos::View<double *>' refers_to_enclosing_variable_or_capture
+    |           | `-ImplicitCastExpr 0x7f60156368f0 'int' <LValueToRValue>
+    |           |   `-DeclRefExpr 0x7f60156345d8 'int' lvalue ParmVar 0x7f60156344e0 'i' 'int'
+    |           `-ImplicitCastExpr 0x7f6015636978 'double' <IntegralToFloating>
+    |             `-ImplicitCastExpr 0x7f6015636960 'int' <LValueToRValue>
+    |               `-DeclRefExpr 0x7f6015636940 'int' lvalue ParmVar 0x7f60156344e0 'i' 'int'
+    `-CXXDefaultArgExpr 0x7f6015556500 'std::enable_if_t<is_execution_policy<RangePolicy<> >::value> *'
+

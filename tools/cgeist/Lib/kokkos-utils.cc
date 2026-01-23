@@ -203,3 +203,62 @@ int getPolicyRank(const clang::Type* t) {
   return 0;
 }
 
+mlir::func::FuncOp getCalledFunction(mlir::func::CallOp callOp) {
+  SymbolRefAttr sym =
+      llvm::dyn_cast_if_present<SymbolRefAttr>(callOp.getCallableForCallee());
+  if (!sym)
+    return nullptr;
+  return dyn_cast_or_null<mlir::func::FuncOp>(
+      SymbolTable::lookupNearestSymbolFrom(callOp, sym));
+}
+
+// Inline the given call to a lambda/functor operator() inside scf.parallel.
+// This inlines function body ops into the call site, but also avoids capturing
+// the lambda/functor object itself by pointer (instead using it by value).
+void inlineParallelLambdaCall(mlir::func::CallOp call) {
+  llvm::errs() << "Inlining lambda call: ";
+  call->dump();
+  llvm::errs() << "\n";
+  llvm::errs() << "()() Function containing lambda call: ";
+  call->getParentOfType<mlir::func::FuncOp>()->dump();
+  llvm::errs() << "\n\n";
+  MLIRContext* ctx = call->getParentOfType<ModuleOp>()->getContext();
+  mlir::IRRewriter rewriter(ctx);
+  rewriter.setInsertionPoint(call);
+  mlir::func::FuncOp callee = getCalledFunction(call);
+  // Get enclosing parallel
+  mlir::scf::ParallelOp parallel = call->getParentOfType<mlir::scf::ParallelOp>();
+  ValueRange ivs = parallel.getInductionVars();
+
+  llvm::errs() << "Function to inline:\n";
+  callee->dump();
+  llvm::errs() << "\n\n";
+
+  // Lambda callee parameters should be the pointer to lambda object itself,
+  // and ivs (range of length matching policy dimension)
+  // TODO: handle parallel_reduce too, which adds one or more references (memrefs?) for partial reductions.
+  mlir::Region& lambdaBody = callee.getBody();
+  int dim = ivs.size(); 
+  auto args = call.getArgOperands();
+  int nargs = args.size();
+  mlir::Value functorOrLambda = args[0];
+  mlir::IRMapping inliningValueMap;
+  for(int i = 0; i < nargs; i++) {
+    // note: function arguments belong to the first Block in the body Region
+    mlir::Value param_i = lambdaBody.front().getArgument(i);
+    mlir::Value arg_i = args[i];
+    inliningValueMap.map(param_i, arg_i);
+  }
+  // Then replace the first parameter (lambda 'this' pointer) with the known value
+  // Inline all body region ops into this loop, except the return
+  for (Operation& op : lambdaBody.getOps()) {
+    if(!isa<func::ReturnOp>(&op))
+      rewriter.clone(op, inliningValueMap);
+  }
+  // Finally, delete the original call
+  rewriter.eraseOp(call);
+  llvm::errs() << "Done inlining lambda call. Parallel now:\n";
+  parallel.dump();
+  llvm::errs() << "\n\n";
+}
+

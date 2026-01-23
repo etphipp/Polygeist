@@ -1625,6 +1625,66 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
     assert(false);
   }
 
+// BMK TODO: rewrite construction of RangePolicy and MDRangePolicy
+
+//  if (isSimplePolicyType(cons->getType())) {
+//    if (cons->getNumArgs() == 1) {
+//      // The copy constructor, a no-op.
+//      // isSimplePolicyType strips lvalue/rvalue references from the argument type,
+//      // which is what we want since these policies are immutable.
+//      if (isSimplePolicyType(cons->getArg(0)->getType().getTypePtr())) {
+//        auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
+//        return ValueCategory(rhs, /*isReference*/ false);
+//      }
+//    }
+//
+//    // Constructor taking bounds and possibly other optional parameters:
+//    // - RangePolicy takes: [exec,] begin, end [, chunkSize]
+//    //   - begin, end are integers
+//    // - MDRangePolicy takes: [exec,] begin, end [, tiling]
+//    //   - begin, end are either Kokkos::Array, C style integer array, or initializer list
+//    //   - will want to test all of these
+//    if (cons->getNumArgs() > 1) {
+//      auto label = Visit(cons->getArg(0)).getValue(loc, builder);
+//
+//      // Todo:
+//      //   * extract static dimensions
+//      //   * check label is in fact a label
+//      //   * handle rank-0
+//
+//      int64_t rank = getViewRank(cons->getType());
+//      assert(rank > 0);
+//      assert(cons->getNumArgs() >= rank+1); // Kokkos::View uses default arg's for invalid dim's
+//
+//      SmallVector<mlir::Value> dims(rank);
+//      SmallVector<int64_t> shape(rank);
+//      for (int i=0; i<rank; ++i) {
+//        auto arg = Visit(cons->getArg(i+1)).getValue(loc, builder);
+//        if (arg.getType().isIntOrIndex()) {
+//          auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), arg);
+//          dims[i] = arg;
+//          shape[i] = ShapedType::kDynamic;
+//        }
+//        else {
+//          llvm::errs() << "Illegal dimension argument!  AST:\n";
+//          cons->getArg(i)->dump();
+//          llvm::errs() << "Parsed MLIR:\n";
+//          arg.print(llvm::errs());
+//          assert(false);
+//        }
+//      }
+//      auto memRefType = mlir::MemRefType::get(shape,mlir::FloatType::getF64(module->getContext()));
+//      if (op == nullptr)
+//        op = builder.create<memref::AllocOp>(loc, memRefType, dims);
+//      return ValueCategory(op, /*isReference*/ false);
+//    }
+//
+//    // A constructor we can't handle
+//    llvm::errs() << "Unhandled constructor:\n";
+//    cons->dump();
+//    assert(false);
+//  }
+
   bool isArray = false;
   mlir::Type subType = Glob.getMLIRType(cons->getType(), &isArray);
 
@@ -5365,6 +5425,12 @@ void MLIRASTConsumer::run() {
     done.insert(name);
     MLIRScanner ms(*this, module, LTInfo);
     ms.init(GetOrCreateMLIRFunction(FD), FD);
+  }
+  // Now that all functions have been generated, inline lambda
+  // calls inside scf.parallel
+  while(lambdaCallsToInline.size()) {
+    inlineParallelLambdaCall(lambdaCallsToInline.back());
+    lambdaCallsToInline.pop_back();
   }
 }
 

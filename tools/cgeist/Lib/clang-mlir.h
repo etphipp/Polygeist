@@ -137,13 +137,18 @@ struct MLIRASTConsumer : public ASTConsumer {
   void HandleDeclContext(DeclContext *DC);
 
   std::map<const clang::RecordType *, mlir::LLVM::LLVMStructType> typeCache;
-  bool isRangePolicy(clang::Type* t);
   mlir::Type getMLIRType(clang::QualType t, bool *implicitRef = nullptr,
                          bool allowMerge = true);
 
   llvm::Type *getLLVMType(clang::QualType t);
 
   mlir::Location getMLIRLocation(clang::SourceLocation loc);
+
+  // List of calls to lambda/functor operator() which must be inlined to get Enzyme-compatible code.
+  // This means all calls to Kokkos parallel loop bodies inside scf.parallel.
+  // Inlining can only happen after generating all functions from the AST, since the
+  // body of the inlined function might be empty when the call to it is generated.
+  std::vector<mlir::func::CallOp> lambdaCallsToInline;
 };
 
 class MLIRScanner : public StmtVisitor<MLIRScanner, ValueCategory> {

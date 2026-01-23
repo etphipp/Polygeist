@@ -2164,15 +2164,11 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
         }
       }
     }
-    llvm::errs() << "Its lambda call operator: " << lambdaOperator << '\n';
-    auto lambdaCallee = EmitDirectCallee(lambdaOperator);
-    llvm::errs() << "Lambda call operator in MLIR: " << lambdaCallee.getSymName() << "\n";
+    mlir::func::FuncOp lambdaCallee = EmitDirectCallee(lambdaOperator);
     // Build an scf.parallel
     builder.create<scf::ParallelOp>(
         loc, lowerBound, upperBound, step,
         [&](OpBuilder& nestedBuilder, Location, ValueRange ivs) {
-          // Generate a call to lambda.
-          // Arguments are the pointer to lambda object itself, and ivs (range of length 1).
           SmallVector<mlir::Value> args;
           args.push_back(functorOrLambdaMLIR.val);
           size_t numIVs = ivs.size();
@@ -2184,7 +2180,9 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
             mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
             args.push_back(castFromIndex(loc, paramType, iv));
           }
-          (void) builder.create<CallOp>(loc, lambdaCallee, args);
+          mlir::func::CallOp newCall = builder.create<CallOp>(loc, lambdaCallee, args);
+          // Remember to inline this call later
+          Glob.lambdaCallsToInline.push_back(newCall);
         });
   }
 }
