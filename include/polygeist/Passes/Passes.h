@@ -76,6 +76,9 @@ createGpuSerializeToHsacoPass(StringRef arch, StringRef features,
                               int llvmOptLevel, int hsaOptLevel,
                               std::string rocmPath, bool outputIntermediate);
 
+std::unique_ptr<Pass> createObjectCopyElimPass();
+std::unique_ptr<Pass> createObjectMemrefDecompositionPass();
+
 void registerGpuSerializeToCubinPass();
 void registerGpuSerializeToHsacoPass();
 

@@ -31,6 +31,16 @@ def PolygeistMem2Reg : Pass<"polygeist-mem2reg"> {
   let constructor = "mlir::polygeist::createPolygeistMem2RegPass()";
 }
 
+def ObjectCopyElim : Pass<"object-copy-elim", "func::FuncOp"> {
+  let summary = "Eliminate object copying to new memref when safe";
+  let constructor = "mlir::polygeist::createObjectCopyElimPass()";
+}
+
+def ObjectMemrefDecomposition : Pass<"object-memref-decomposition", "func::FuncOp"> {
+  let summary = "Split a memref<1xllvm.struct<...>> into separate memrefs for each member, enabling later mem2reg optimization";
+  let constructor = "mlir::polygeist::createObjectMemrefDecompositionPass()";
+}
+
 def SCFParallelLoopUnroll : Pass<"scf-parallel-loop-unroll"> {
   let summary = "Unroll and interleave scf parallel loops";
   let dependentDialects = [
