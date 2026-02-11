@@ -33,19 +33,47 @@ using namespace mlir;
 using namespace mlir::arith;
 using namespace polygeist;
 
-// Is the given memref-typed value (result of alloc/alloca) only used in local loads and stores?
-static bool localLoadStoreOnly(Value v) {
+// Is the given memref-typed value, with struct element type,
+// used only by loading and storing individual elements within the block where its allocation is?
+static bool localMemberLoadStoreOnly(Value v) {
   // List of pointer values which alias v (used like a stack, for depth-first traversal of all aliasing pointers)
   SmallVector<Value> aliasing;
   for(OpOperand& use : v.getUses()) {
     Operation *usingOp = use.getOwner();
-    if(!isa<memref::DeallocOp, memref::LoadOp, memref::StoreOp, affine::AffineLoadOp, affine::AffineStoreOp, polygeist::Memref2PointerOp>(usingOp))
+    if(!isa<memref::DeallocOp, polygeist::Memref2PointerOp>(usingOp))
       return false;
     if(auto mr2ptr = dyn_cast<polygeist::Memref2PointerOp>(usingOp)) {
       aliasing.push_back(mr2ptr.getResult());
     }
   }
-  // Now go through all aliasing pointers and make sure those uses are only load, store, and GEP
+  // aliasing contains pointers to the struct itself (and first element).
+  // Make sure direct loads/stores access just that first element
+  MemRefType mrt = cast<MemRefType>(v.getType());
+  LLVM::LLVMStructType lst = cast<LLVM::LLVMStructType>(mrt.getElementType());
+  if(!lst.getBody().size()) {
+    // No elements means no loads/stores possible
+    return true;
+  }
+  Type firstElem = lst.getBody()[0];
+  for(Value ptr : aliasing) {
+    for(OpOperand& use : ptr.getUses()) {
+      Operation *usingOp = use.getOwner();
+      Type accessType = nullptr;
+      if(auto load = dyn_cast<LLVM::LoadOp>(usingOp)) {
+        accessType = load.getRes().getType();
+      }
+      else if(auto store = dyn_cast<LLVM::StoreOp>(usingOp)) {
+        accessType = store.getValue().getType();
+      }
+      if(accessType) {
+        // Make sure that pointer was used to access the element, not the struct
+        if(accessType != firstElem)
+          return false;
+      }
+    }
+  }
+  // Now go through all aliasing pointers and make sure those uses are only load, store, and GEP.
+  // This ensures that no pointer is ever passed to another function that could write to it.
   while(aliasing.size()) {
     Value ptr = aliasing.back();
     aliasing.pop_back();
@@ -53,7 +81,7 @@ static bool localLoadStoreOnly(Value v) {
       Operation *usingOp = use.getOwner();
       if(!isa<LLVM::GEPOp, LLVM::LoadOp, LLVM::StoreOp>(usingOp))
         return false;
-      if(auto gep = dyn_cast<llvm::GEPOp>(usingOp)) {
+      if(auto gep = dyn_cast<LLVM::GEPOp>(usingOp)) {
         // Check the uses of this pointer to element too
         aliasing.push_back(gep.getResult());
       }
@@ -71,30 +99,129 @@ struct ObjectMemrefDecomposition : public ObjectMemrefDecompositionBase<ObjectMe
     func::FuncOp func = getOperation();
     // Walk through function. Make a list of alloca and alloc ops where:
     // - data type is 1xllvm.struct<...>
-    // - result is only used in load, store, and memref2pointer. Also allow memref.dealloc.
+    // - result is only used in memref2pointer and memref.dealloc ops.
     //   - pointers are only used in getelementptr
-    //   - pointers (to any element) are only used in llvm load/store.
+    //   - pointers (to any member) are only used in llvm load/store of that individual member.
+    // - This means: a) there are no major efficiency downsides to splitting up the members
+    //                  (this rewrite will never explicitly read all the members and reassemble the struct)
+    //               b) the mem2reg pass can likely eliminate many or all of the member accesses,
+    //                  but for the ones where it can't, the code will still be efficient/correct.
+    //               c) this pattern can be applied recursively to break up struct-typed members of any struct
     SmallVector<Operation*> candidates;
     func.walk([&](Operation* op) {
-      if(isa<memref::AllocOp, memref::AllocaOp(op)) {
-        // Only add candidate if memref's data type is 1xllvm.struct
+      if(isa<memref::AllocOp, memref::AllocaOp>(op)) {
+        // Only add candidate if memref's data type is llvm.struct, and shape is [1]
         Value mr = op->getResult(0);
         MemRefType mrt = cast<MemRefType>(mr.getType());
         Type elemType = mrt.getElementType();
-        if(mrt.getShape().size() != 1 || mrt.getShape()[0] != 1)
-          continue;
-        if (!isa<LLVM::LLVMStructType>(elemType))
-          continue;
-        if (!localLoadStoreOnly(mr))
-          continue;
-        // This allocation meets all the conditions
-        candidates.push_back(op);
+        if(mrt.getShape().size() != 1 || mrt.getShape()[0] != 1) {
+          if (isa<LLVM::LLVMStructType>(elemType)) {
+            if (localMemberLoadStoreOnly(mr)) {
+              // This allocation meets all the conditions
+              candidates.push_back(op);
+            }
+          }
+        }
       }
     });
     while(candidates.size()) {
       Operation* alloc = candidates.back();
       candidates.pop_back();
-      SmallVector<
+      Value mr = alloc->getResult(0);
+      MemRefType mrt = cast<MemRefType>(mr.getType());
+      LLVM::LLVMStructType lst = cast<LLVM::LLVMStructType>(mrt.getElementType());
+      ArrayRef<Type> members = lst.getBody();
+      int numMembers = members.size();
+      // Make a list of matching deallocs (for alloca, there will be none).
+      // Also list pointers to start of struct/first member.
+      SmallVector<memref::DeallocOp> deallocs;
+      SmallVector<SmallVector<Value>> elemPointers(numMembers);
+      bool isAlloca = isa<memref::AllocaOp>(alloc);
+      for(OpOperand& use : mr.getUses()) {
+        Operation *usingOp = use.getOwner();
+        if(auto d = dyn_cast<memref::DeallocOp>(usingOp))
+          deallocs.push_back(d);
+        else if(auto m2p = dyn_cast<polygeist::Memref2PointerOp>(usingOp)) {
+          elemPointers[0].push_back(m2p.getResult());
+        }
+      }
+      // Write new allocs
+      SmallVector<Value> newMemrefs;
+      rewriter.setInsertionPoint(alloc);
+      for(int i = 0; i < numMembers; i++) {
+        auto memTp = MemRefType::get({1}, members[i]);
+        if(isAlloca)
+          newMemrefs.push_back(rewriter.create<memref::AllocaOp>(alloc->getLoc(), memTp).getResult());
+        else
+          newMemrefs.push_back(rewriter.create<memref::AllocOp>(alloc->getLoc(), memTp).getResult());
+      }
+      // Make pointers to each element (some won't get used)
+      SmallVector<Value> newPointers;
+      for(int i = 0; i < numMembers; i++) {
+        newPointers.push_back(rewriter.create<polygeist::Memref2PointerOp>(
+         alloc->getLoc(), LLVM::LLVMPointerType::get(ctx), newMemrefs[i]).getResult());
+      }
+      // Finish listing the pointers to each element
+      // note: assuming here that GEP is never used to get the first element...
+      for(Value ptr : elemPointers[0]) {
+        for(OpOperand& use : ptr.getUses()) {
+          if(auto gep = dyn_cast<LLVM::GEPOp>(use.getOwner())) {
+            // for structs, we assume GEP only has constant indices (not dynamic)
+            auto inds = gep.getRawConstantIndices();
+            // access of a member k uses indices [0, k]
+            //  (GEP treats pointer like array-of-struct, so the 0 is the index into this array)
+            // TODO: in polygesit, will this ever index directly into members-of-members?
+            if(inds.size() != 2) {
+              llvm::errs() << "WARNING: llvm.getelementptr into struct has form we didn't expect; does not have exactly 2 constant indices\n";
+              gep->dump();
+              //skip it
+              continue;
+            }
+            int m = inds[1];
+            elemPointers[m].push_back(gep.getRes());
+          }
+        }
+      }
+      // Now that we know all the pointers that are used to each element, we can replace them with pointers to our own indices
+      // Go through their usages and replace load/store accesses with memref load/store on our new memrefs.
+      // Replace direct usage of the pointer (in e.g. GEP) with the new pointer.
+
+      // Avoid deleting old ops while iterating through them
+      for(int i = 0; i < numMembers; i++) {
+        // newPointers[i] has the new pointer to use
+        SmallVector<Operation*> opsToDelete;
+        for(Value oldPtr : elemPointers[i]) {
+          for(OpOperand& use : oldPtr.getUses()) {
+            auto usingOp = use.getOwner();
+            if(auto load = dyn_cast<LLVM::LoadOp>(usingOp)) {
+              rewriter.setInsertionPoint(load);
+              Value newLoadResult =
+                rewriter.create<memref::LoadOp>(load->getLoc(), newMemrefs[i], ValueRange()).getResult();
+              rewriter.replaceOp(load, ValueRange(newLoadResult));
+              opsToDelete.push_back(load);
+            }
+            else if(auto store = dyn_cast<LLVM::StoreOp>(usingOp)) {
+              rewriter.setInsertionPoint(store);
+              Value val = store.getValue();
+              rewriter.create<memref::StoreOp>(store->getLoc(), val, newMemrefs[i], ValueRange());
+              opsToDelete.push_back(store);
+            }
+          }
+          for(auto del : opsToDelete) {
+            rewriter.eraseOp(del);
+          }
+          // Replace any remaining usages of old pointer with new
+          rewriter.replaceAllUsesWith(oldPtr, newPointers[i]);
+        }
+      }
+      // Rewrite deallocs.
+      for(memref::DeallocOp dealloc : deallocs) {
+        rewriter.setInsertionPoint(dealloc);
+        for(auto newMR : newMemrefs) {
+          rewriter.create<memref::DeallocOp>(dealloc->getLoc(), newMR);
+        }
+        rewriter.eraseOp(dealloc);
+      }
     }
   }
 };

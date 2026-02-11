@@ -216,12 +216,14 @@ mlir::func::FuncOp getCalledFunction(mlir::func::CallOp callOp) {
 // This inlines function body ops into the call site, but also avoids capturing
 // the lambda/functor object itself by pointer (instead using it by value).
 void inlineParallelLambdaCall(mlir::func::CallOp call) {
+  /*
   llvm::errs() << "Inlining lambda call: ";
   call->dump();
   llvm::errs() << "\n";
   llvm::errs() << "()() Function containing lambda call: ";
   call->getParentOfType<mlir::func::FuncOp>()->dump();
   llvm::errs() << "\n\n";
+  */
   MLIRContext* ctx = call->getParentOfType<ModuleOp>()->getContext();
   mlir::IRRewriter rewriter(ctx);
   rewriter.setInsertionPoint(call);
@@ -257,8 +259,13 @@ void inlineParallelLambdaCall(mlir::func::CallOp call) {
   }
   // Finally, delete the original call
   rewriter.eraseOp(call);
+  /*
   llvm::errs() << "Done inlining lambda call. Parallel now:\n";
   parallel.dump();
+  llvm::errs() << "\n\n";
+  */
+  llvm::errs() << "()() After inlining lambda call, this is function containing parallel: ";
+  parallel->getParentOfType<mlir::func::FuncOp>()->dump();
   llvm::errs() << "\n\n";
 }
 

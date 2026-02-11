@@ -252,6 +252,9 @@ static cl::opt<bool> InBoundsGEP("inbounds-gep", cl::init(false),
                                  cl::desc("Use inbounds GEP operations"),
                                  cl::cat(toolOptions));
 
+static cl::opt<bool> ElimPolygeistPtr("eliminate-polygeist-pointer", cl::init(false),
+                                   cl::desc("Enable best-effort pass to eliminate polygeist.memref2pointer ops"));
+
 static cl::opt<int>
     CanonicalizeIterations("canonicalizeiters", cl::init(400),
                            cl::desc("Number of canonicalization iterations"));
@@ -881,6 +884,11 @@ int main(int argc, char **argv) {
     }
     pm.addPass(mlir::createSymbolDCEPass());
 
+    if(ElimPolygeistPtr) {
+      pm.addPass(mlir::polygeist::createObjectCopyElimPass());
+      pm.addPass(mlir::polygeist::createObjectMemrefDecompositionPass());
+    }
+    
 #ifdef POLYGEIST_ENABLE_POLYMER
     if (ClPolyhedralOpt) {
       pm.addPass(polygeist::createPolyhedralOptPass());
@@ -933,6 +941,9 @@ int main(int argc, char **argv) {
       pm.addPass(polygeist::createCollectKernelStatisticsPass());
     }
 #endif
+
+    // BMK debugging: print IR each time a pass changes it
+    pm.enableIRPrinting(std::make_unique<mlir::PassManager::IRPrinterConfig>(true, true, false));
 
     if (mlir::failed(pm.run(module.get()))) {
       module->dump();
