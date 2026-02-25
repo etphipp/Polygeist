@@ -114,7 +114,7 @@ struct ObjectMemrefDecomposition : public ObjectMemrefDecompositionBase<ObjectMe
         Value mr = op->getResult(0);
         MemRefType mrt = cast<MemRefType>(mr.getType());
         Type elemType = mrt.getElementType();
-        if(mrt.getShape().size() != 1 || mrt.getShape()[0] != 1) {
+        if(mrt.getShape().size() == 1 && mrt.getShape()[0] == 1) {
           if (isa<LLVM::LLVMStructType>(elemType)) {
             if (localMemberLoadStoreOnly(mr)) {
               // This allocation meets all the conditions
@@ -185,33 +185,30 @@ struct ObjectMemrefDecomposition : public ObjectMemrefDecompositionBase<ObjectMe
       // Now that we know all the pointers that are used to each element, we can replace them with pointers to our own indices
       // Go through their usages and replace load/store accesses with memref load/store on our new memrefs.
       // Replace direct usage of the pointer (in e.g. GEP) with the new pointer.
-
-      // Avoid deleting old ops while iterating through them
+      // Avoid deleting old ops while iterating through them.
       for(int i = 0; i < numMembers; i++) {
         // newPointers[i] has the new pointer to use
-        SmallVector<Operation*> opsToDelete;
         for(Value oldPtr : elemPointers[i]) {
           for(OpOperand& use : oldPtr.getUses()) {
             auto usingOp = use.getOwner();
             if(auto load = dyn_cast<LLVM::LoadOp>(usingOp)) {
               rewriter.setInsertionPoint(load);
+              Value zero = rewriter.create<arith::ConstantIndexOp>(load->getLoc(), 0);
               Value newLoadResult =
-                rewriter.create<memref::LoadOp>(load->getLoc(), newMemrefs[i], ValueRange()).getResult();
+                rewriter.create<memref::LoadOp>(load->getLoc(), newMemrefs[i], ValueRange(zero)).getResult();
               rewriter.replaceOp(load, ValueRange(newLoadResult));
-              opsToDelete.push_back(load);
             }
             else if(auto store = dyn_cast<LLVM::StoreOp>(usingOp)) {
               rewriter.setInsertionPoint(store);
               Value val = store.getValue();
-              rewriter.create<memref::StoreOp>(store->getLoc(), val, newMemrefs[i], ValueRange());
-              opsToDelete.push_back(store);
+              Value zero = rewriter.create<arith::ConstantIndexOp>(store->getLoc(), 0);
+              rewriter.create<memref::StoreOp>(store->getLoc(), val, newMemrefs[i], ValueRange(zero));
+              // Delete the original store
+              rewriter.eraseOp(store);
             }
           }
-          for(auto del : opsToDelete) {
-            rewriter.eraseOp(del);
-          }
-          // Replace any remaining usages of old pointer with new
-          rewriter.replaceAllUsesWith(oldPtr, newPointers[i]);
+          // Replace any remaining usages of old pointer with new, and delete the op generating oldPtr
+          rewriter.replaceOp(oldPtr.getDefiningOp(), ValueRange(newPointers[i]));
         }
       }
       // Rewrite deallocs.
@@ -222,6 +219,14 @@ struct ObjectMemrefDecomposition : public ObjectMemrefDecompositionBase<ObjectMe
         }
         rewriter.eraseOp(dealloc);
       }
+      // Erase any unused pointer-to-member ops we created
+      for(Value newPtr : newPointers) {
+        if(newPtr.use_empty()) {
+          rewriter.eraseOp(newPtr.getDefiningOp());
+        }
+      }
+      // Finally, erase the original alloc op.
+      rewriter.eraseOp(alloc);
     }
   }
 };
