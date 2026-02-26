@@ -885,8 +885,12 @@ int main(int argc, char **argv) {
     pm.addPass(mlir::createSymbolDCEPass());
 
     if(ElimPolygeistPtr) {
-      pm.addPass(mlir::polygeist::createObjectCopyElimPass());
-      pm.addPass(mlir::polygeist::createObjectMemrefDecompositionPass());
+      mlir::OpPassManager &optPM = pm.nest<mlir::func::FuncOp>();
+      optPM.addPass(mlir::polygeist::createObjectCopyElimPass());
+      optPM.addPass(mlir::polygeist::createObjectMemrefDecompositionPass());
+      optPM.addPass(polygeist::createPolygeistMem2RegPass());
+      optPM.addPass(mlir::polygeist::createPolygeistCanonicalizePass(
+          canonicalizerConfig, {}, {}));
     }
     
 #ifdef POLYGEIST_ENABLE_POLYMER
