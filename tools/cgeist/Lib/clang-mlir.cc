@@ -1242,8 +1242,6 @@ ValueCategory MLIRScanner::VisitLambdaExpr(clang::LambdaExpr *expr) {
   // FieldDecl *ThisCapture = nullptr;
 
   // expr->getLambdaClass()->getCaptureFields(InnerCaptures, ThisCapture);
-  llvm::errs() << "<><><> Hello from VisitLambdaExpr: expr's type:\n";
-  expr->getType()->dump();
   auto loc = getMLIRLocation(expr->getExprLoc());
 
   bool LLVMABI = false;
@@ -1586,6 +1584,7 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
     // Allocation constructor:  replace with memref
     if (cons->getNumArgs() > 1) {
       auto label = Visit(cons->getArg(0)).getValue(loc, builder);
+      (void) label;
 
       // Todo:
       //   * extract static dimensions

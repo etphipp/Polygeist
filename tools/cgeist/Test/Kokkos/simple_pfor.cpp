@@ -1,7 +1,7 @@
 #include <cstdio>
 #include "Kokkos_Core.hpp"
 
-using vector = Kokkos::View<double*>;
+using vector = Kokkos::View<float*>;
 
 extern "C" void pfor(const vector v)
 {

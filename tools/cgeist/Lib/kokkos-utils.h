@@ -13,6 +13,7 @@
 #include "mlir/Dialect/LLVMIR/NVVMDialect.h"
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/Complex/IR/Complex.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OpDefinition.h"
@@ -24,6 +25,8 @@
 #include "clang/AST/StmtVisitor.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/ADT/TypeSwitch.h"
+#include "llvm/Support/Casting.h"
 
 bool isViewLike(clang::QualType qt);
 bool isViewLike(clang::Expr *expr);
@@ -59,6 +62,55 @@ int getPolicyRank(const clang::Type* t);
 mlir::func::FuncOp getCalledFunction(mlir::func::CallOp callOp);
 
 void inlineParallelLambdaCall(mlir::func::CallOp call);
+
+template<typename T>
+auto realPart(const T& val) {
+  return val;
+}
+
+template<typename T>
+auto imagPart(const T& val) {
+  return T(0);
+}
+
+template<typename Real>
+Real realPart(const std::complex<Real>& val) {
+  return val.real();
+}
+
+template<typename Real>
+Real imagPart(const std::complex<Real>& val) {
+  return val.imag();
+}
+
+template<typename Scalar>
+mlir::Value generateScalarConstant(mlir::OpBuilder& builder, mlir::Location loc, mlir::Type type, Scalar val) {
+  using llvm::dyn_cast;
+  // Mostly taken from code in the Linalg dialect
+  return llvm::TypeSwitch<mlir::Type, mlir::Value>(type)
+    .Case([&](mlir::IndexType t) {
+      return builder.create<mlir::arith::ConstantIndexOp>(loc, val);
+    })
+    .Case([&](mlir::FloatType t) {
+      return builder.create<mlir::arith::ConstantOp>(loc, mlir::FloatAttr::get(t, val));
+    })
+    .Case([&](mlir::IntegerType t) {
+      return builder.create<mlir::arith::ConstantOp>(loc, mlir::IntegerAttr::get(t, val));
+    })
+    .Case([&](mlir::ComplexType t) {
+      mlir::Value real, imag;
+      if (auto et = dyn_cast<mlir::FloatType>(t.getElementType())) {
+        real = builder.create<mlir::arith::ConstantOp>(loc, mlir::FloatAttr::get(et, realPart(val)));
+        imag = builder.create<mlir::arith::ConstantOp>(loc, mlir::FloatAttr::get(et, imagPart(val)));
+      }
+      else {
+        // Kokkos doesn't generally support complex integer types...
+        return mlir::Value();
+      }
+      return mlir::Value(builder.create<mlir::complex::CreateOp>(loc, t, real, imag).getResult());
+    })
+  .Default([](auto) { return mlir::Value(); }); 
+}
 
 #endif
 

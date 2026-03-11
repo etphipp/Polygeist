@@ -216,34 +216,15 @@ mlir::func::FuncOp getCalledFunction(mlir::func::CallOp callOp) {
 // This inlines function body ops into the call site, but also avoids capturing
 // the lambda/functor object itself by pointer (instead using it by value).
 void inlineParallelLambdaCall(mlir::func::CallOp call) {
-  /*
-  llvm::errs() << "Inlining lambda call: ";
-  call->dump();
-  llvm::errs() << "\n";
-  llvm::errs() << "()() Function containing lambda call: ";
-  call->getParentOfType<mlir::func::FuncOp>()->dump();
-  llvm::errs() << "\n\n";
-  */
   MLIRContext* ctx = call->getParentOfType<ModuleOp>()->getContext();
   mlir::IRRewriter rewriter(ctx);
   rewriter.setInsertionPoint(call);
   mlir::func::FuncOp callee = getCalledFunction(call);
-  // Get enclosing parallel
-  mlir::scf::ParallelOp parallel = call->getParentOfType<mlir::scf::ParallelOp>();
-  ValueRange ivs = parallel.getInductionVars();
-
-  llvm::errs() << "Function to inline:\n";
-  callee->dump();
-  llvm::errs() << "\n\n";
-
   // Lambda callee parameters should be the pointer to lambda object itself,
   // and ivs (range of length matching policy dimension)
-  // TODO: handle parallel_reduce too, which adds one or more references (memrefs?) for partial reductions.
   mlir::Region& lambdaBody = callee.getBody();
-  int dim = ivs.size(); 
   auto args = call.getArgOperands();
   int nargs = args.size();
-  mlir::Value functorOrLambda = args[0];
   mlir::IRMapping inliningValueMap;
   for(int i = 0; i < nargs; i++) {
     // note: function arguments belong to the first Block in the body Region
@@ -259,13 +240,5 @@ void inlineParallelLambdaCall(mlir::func::CallOp call) {
   }
   // Finally, delete the original call
   rewriter.eraseOp(call);
-  /*
-  llvm::errs() << "Done inlining lambda call. Parallel now:\n";
-  parallel.dump();
-  llvm::errs() << "\n\n";
-  */
-  llvm::errs() << "()() After inlining lambda call, this is function containing parallel: ";
-  parallel->getParentOfType<mlir::func::FuncOp>()->dump();
-  llvm::errs() << "\n\n";
 }
 

@@ -604,11 +604,6 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     }
   */
 
-  llvm::errs() << "Hello from VisitCallExpr!\n";
-  llvm::errs() << "Callee:\n";
-  expr->getCallee()->dump();
-  llvm::errs() << "Has " << expr->getNumArgs() << "args.\n";
-
   auto valEmitted = EmitGPUCallExpr(expr);
   if (valEmitted.second)
     return valEmitted.first;
@@ -622,7 +617,6 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     return valEmitted.first;
 
   if (auto *oc = dyn_cast<CXXOperatorCallExpr>(expr)) {
-    llvm::errs() << "Processing call as a CXXOperatorCallExpr\n";
     if (oc->getOperator() == clang::OO_EqualEqual) {
       if (auto *lhs = dyn_cast<CXXTypeidExpr>(expr->getArg(0))) {
         if (auto *rhs = dyn_cast<CXXTypeidExpr>(expr->getArg(1))) {
@@ -643,9 +637,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     }
   }
   if (auto *oc = dyn_cast<CXXMemberCallExpr>(expr)) {
-    llvm::errs() << "Processing call as a CXXMemberCallExpr\n";
     if (auto *lhs = dyn_cast<CXXTypeidExpr>(oc->getImplicitObjectArgument())) {
-      expr->getCallee()->dump();
       if (auto *ic = dyn_cast<MemberExpr>(expr->getCallee()))
         if (auto *sr = dyn_cast<NamedDecl>(ic->getMemberDecl())) {
           if (sr->getIdentifier() && sr->getName() == "name") {
@@ -674,11 +666,11 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     if (auto *dre = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
       if (auto fd = dyn_cast<FunctionDecl>(dre->getDecl())) {
         if (fd->getQualifiedNameAsString() == "Kokkos::parallel_for") {
-          VisitKokkosParallelFor(expr);
+          VisitKokkosParallel(expr, false);
           return ValueCategory();
         }
         if (fd->getQualifiedNameAsString() == "Kokkos::parallel_reduce") {
-          VisitKokkosParallelReduce(expr);
+          VisitKokkosParallel(expr, true);
           return ValueCategory();
         }
       }
@@ -1792,7 +1784,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
       for (auto parm : callee->parameters()) {
         types.push_back(parm->getOriginalType());
       }
-      int i = 0;
+      size_t i = 0;
       for (auto *a : expr->arguments()) {
         bool isRef = false;
         if (i < types.size())
@@ -2089,23 +2081,42 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
                     expr->isLValue() || expr->isXValue(), expr);
 }
 
-void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
+void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
   auto loc = getMLIRLocation(expr->getExprLoc());
   // parallel_for possible arguments:
   // ([label,] policy, functor/lambda)
   // ([label,] upper bound, functor/lambda)
   // The label is ignored when generating the MLIR.
+  //
+  // parallel_reduce possible arguments:
+  // ([label,] policy, functor/lambda, reducers...)
+  // ([label,] upper bound, functor/lambda, reducers...)
   Expr* policyOrUpperBound = nullptr;
   Expr* functorOrLambda = nullptr;
+  // TODO: Support multiple reducers.
+  // TODO: Support reducer types other than implict Kokkos::Sum.
+  //       Current version works when reducer is a reference to scalar.
+  Expr* reducer = nullptr;
+  ValueCategory reducerMLIR;
   // parallel_for can have hidden default parameters for SFINAE, which we want to ignore here.
   if(isStringLike(expr->getArg(0)->getType().getTypePtr())) {
     // Have a label
     policyOrUpperBound = expr->getArg(1);
     functorOrLambda = expr->getArg(2);
+    if(isReduce)
+      reducer = expr->getArg(3);
   }
   else {
     policyOrUpperBound = expr->getArg(0);
     functorOrLambda = expr->getArg(1);
+    if(isReduce)
+      reducer = expr->getArg(2);
+  }
+  // Get the scalar type used for the reduction, if any
+  mlir::Type reductionValueType;
+  if(isReduce) {
+    reducerMLIR = Visit(reducer);  //.getValue(loc, builder);
+    reductionValueType = Glob.getMLIRType(clang::QualType(removeReferenceAndQualifiers(reducer->getType().getTypePtr()), 0));
   }
   // Figure out what kind of policy we have
   bool iteratingToInteger = policyOrUpperBound->getType()->isIntegerType();
@@ -2118,9 +2129,6 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
     else if(policyStruct == "Kokkos::MDRangePolicy")
       isMDRangePolicy = true;
   }
-  llvm::errs() << "@@@ Analyzing policy type.\n";
-  llvm::errs() << "The raw type is: ";
-  policyOrUpperBound->getType()->getUnqualifiedDesugaredType()->dump();
   // If policyOrUpperBound has a struct/class type, check what kind of policy it is
   if(iteratingToInteger || isRangePolicy) {
     // 1D iteration space
@@ -2132,10 +2140,8 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
       upperBound = castToIndex(loc, upperBoundInteger);
     }
     else {
-      llvm::errs() << "@@ It's a range policy.\n";
       // Extract bounds from RangePolicy struct.
       ValueCategory policy = Visit(policyOrUpperBound);
-      llvm::errs() << "All named fields in the RangePolicy:\n";
       CXXRecordDecl* rangePolicyDecl = policyOrUpperBound->getType()->getAsCXXRecordDecl();
       for(FieldDecl* fd : rangePolicyDecl->fields()) {
         if(fd->getNameAsString() == "m_begin")
@@ -2147,18 +2153,13 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
     mlir::Value step = getConstantIndex(1);
     // Evaluate the lambda/functor expression outside of the parallel
     auto functorOrLambdaMLIR = Visit(functorOrLambda);
-    llvm::errs() << "The clang type of the lambda again:\n";
-    functorOrLambda->getType()->dump();
     CXXRecordDecl* lambdaDecl = functorOrLambda->getType()->getAsCXXRecordDecl();
-    llvm::errs() << "The lambda/functor decl: " << lambdaDecl->getName() << "\n";
     assert(lambdaDecl && "Expect type of functor/lambda object to be a CXXRecordDecl!");
     CXXMethodDecl* lambdaOperator = lambdaDecl->getLambdaCallOperator();
     if(!lambdaOperator) {
       // Look up the operator() method of lambdaDecl.
-      llvm::errs() << "Do not have a lambda (with getLambdaCallOperator), so looking up operator() in the functor.\n";
       for(CXXMethodDecl* m : lambdaDecl->methods()) {
         if(m->getOverloadedOperator() == clang::OO_Call) {
-          llvm::errs() << "  Found operator()!\n";
           lambdaOperator = m;
           break;
         }
@@ -2166,29 +2167,66 @@ void MLIRScanner::VisitKokkosParallelFor(clang::CallExpr *expr) {
     }
     mlir::func::FuncOp lambdaCallee = EmitDirectCallee(lambdaOperator);
     // Build an scf.parallel
-    builder.create<scf::ParallelOp>(
-        loc, lowerBound, upperBound, step,
-        [&](OpBuilder& nestedBuilder, Location, ValueRange ivs) {
-          SmallVector<mlir::Value> args;
-          args.push_back(functorOrLambdaMLIR.val);
-          size_t numIVs = ivs.size();
-          assert(numIVs == lambdaCallee.getArgumentTypes().size() - 1);
-          for(size_t i = 0; i < numIVs; i++) {
-            Value iv = ivs[i];
-            // Get the type expected by lambda body for this argument.
-            // Have to cast if it's not index.
-            mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
-            args.push_back(castFromIndex(loc, paramType, iv));
-          }
-          mlir::func::CallOp newCall = builder.create<CallOp>(loc, lambdaCallee, args);
-          // Remember to inline this call later
-          Glob.lambdaCallsToInline.push_back(newCall);
-        });
+    mlir::scf::ParallelOp parallel;
+    mlir::Value reductionIdentity;
+    if(isReduce) {
+      // TODO: use correct identities for other kinds of reduction here (e.g. 1 for Prod)
+      reductionIdentity = generateScalarConstant(builder, loc, reductionValueType, 0);
+      parallel = builder.create<scf::ParallelOp>(loc, lowerBound, upperBound, step, reductionIdentity);
+    }
+    else {
+      parallel = builder.create<scf::ParallelOp>(loc, lowerBound, upperBound, step);
+    }
+    ValueRange ivs = parallel.getInductionVars();
+    builder.setInsertionPointToStart(parallel.getBody());
+    // If performing a reduction, allocate a temporary value to store the update term from this iteration.
+    // Initialize it to the reduction identity.
+    mlir::Value reducerTerm;
+    if(isReduce) {
+      auto termType = MemRefType::get({1}, reductionValueType);
+      reducerTerm = builder.create<memref::AllocaOp>(loc, termType).getResult();
+      builder.create<memref::StoreOp>(loc, reductionIdentity, reducerTerm, getConstantIndex(0));
+    }
+    SmallVector<mlir::Value> args;
+    args.push_back(functorOrLambdaMLIR.val);
+    size_t numIVs = ivs.size();
+    //assert(numIVs == lambdaCallee.getArgumentTypes().size() - 1);
+    for(size_t i = 0; i < numIVs; i++) {
+      Value iv = ivs[i];
+      // Get the type expected by lambda body for this argument.
+      // Have to cast if it's not index.
+      mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
+      args.push_back(castFromIndex(loc, paramType, iv));
+    }
+    if(isReduce)
+      args.push_back(reducerTerm);
+    mlir::func::CallOp newCall = builder.create<CallOp>(loc, lambdaCallee, args);
+    // For reductions: after calling the body, pass the value held in reducerTerm to scf.reduce
+    if(isReduce) {
+      mlir::Value reducerTermValue = builder.create<memref::LoadOp>(loc, reducerTerm, getConstantIndex(0)).getResult();
+      auto redOp = builder.create<scf::ReduceOp>(loc, reducerTermValue);
+      Block *redBlock = &redOp.getRegion().getBlocks().front();
+      builder.setInsertionPointToEnd(redBlock);
+      mlir::Value lhs = redBlock->getArgument(0);
+      mlir::Value rhs = redBlock->getArgument(1);
+      // TODO: compute the other types of reductions here
+      mlir::Value updated;
+      // TODO: do these two cases support all the possible reduction types we care about in Kokkos?
+      if (isa<mlir::IntegerType>(lhs.getType()))
+        updated = builder.create<arith::AddIOp>(loc, lhs, rhs).getResult();
+      else
+        updated = builder.create<arith::AddFOp>(loc, lhs, rhs).getResult();
+      builder.create<scf::ReduceReturnOp>(loc, updated);
+    }
+    builder.setInsertionPointAfter(parallel);
+    if(isReduce) {
+      // Now that the body is fully constructed, store the scf.parallel's result into the reducer value.
+      mlir::Value reductionResult = parallel.getResult(0);
+      //builder.create<memref::StoreOp>(loc, reductionResult, reducerMLIR, getConstantIndex(0));
+      reducerMLIR.store(loc, builder, reductionResult);
+    }
+    // Remember to inline the body call later
+    Glob.lambdaCallsToInline.push_back(newCall);
   }
-}
-
-ValueCategory MLIRScanner::VisitKokkosParallelReduce(clang::CallExpr* expr) {
-  llvm::errs() << "!!! Emitting Kokkos::parallel_reduce!\n";
-  return ValueCategory();
 }
 
