@@ -166,8 +166,24 @@ bool isSimplePolicyType(const clang::Type* t) {
     return true;
   if(getStructName(t) == "Kokkos::MDRangePolicy")
     return true;
-  //TODO: nested policies
+  //TODO: handle nested policies here
   return false;
+}
+
+bool isExecutionSpace(const clang::Type* t) {
+  t = removeReferenceAndQualifiers(t);
+  // strategy for this: get the member typedef "execution_space", and see if that type matches t
+  const clang::Type* t_execution_space = getMemberTypedef(t, "execution_space");
+  if(!t_execution_space)
+    return false;
+  // just check if the types refer to the same class (since all Kokkos exec spaces are like this)
+  auto rd1 = t->getAsRecordDecl();
+  auto rd2 = t_execution_space->getAsRecordDecl();
+  bool result = rd1 && (rd1 == rd2);
+  llvm::errs() << "@@@ BMK: Checking if type ";
+  t->dump();
+  llvm::errs() << " is a Kokkos exec space. Result: " << result << '\n';
+  return result;
 }
 
 // Get number of dimensions from a RangePolicy or MDRangePolicy (any nesting level).
@@ -242,3 +258,12 @@ void inlineParallelLambdaCall(mlir::func::CallOp call) {
   rewriter.eraseOp(call);
 }
 
+mlir::Value castToI64(mlir::Location loc, mlir::OpBuilder& builder, mlir::Value val) {
+  mlir::Type srcType = val.getType();
+  if(srcType.isSignlessInteger(64)) {
+    // already has the correct type
+    return val;
+  }
+  mlir::Type dstType = builder.getI64Type();
+  return builder.create<arith::ExtSIOp>(loc, dstType, val).getResult();
+}

@@ -54,6 +54,9 @@ bool isStringLike(const clang::Type* t);
 // TODO: support any level of nesting: [TeamThread, TeamVector, ThreadVector][Range, MDRange]
 bool isSimplePolicyType(const clang::Type* t);
 
+// is t a Kokkos execution space (for any backend)?
+bool isExecutionSpace(const clang::Type* t);
+
 // Get number of dimensions from a RangePolicy or MDRangePolicy (any nesting level).
 // For example, RangePolicy<> is rank 1 and MDRangePolicy<Rank<N>> is rank N.
 int getPolicyRank(const clang::Type* t);
@@ -111,6 +114,8 @@ mlir::Value generateScalarConstant(mlir::OpBuilder& builder, mlir::Location loc,
     })
   .Default([](auto) { return mlir::Value(); }); 
 }
+
+mlir::Value castToI64(mlir::Location loc, mlir::OpBuilder& builder, mlir::Value val);
 
 #endif
 

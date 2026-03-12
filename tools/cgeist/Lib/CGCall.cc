@@ -2140,15 +2140,14 @@ void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
       upperBound = castToIndex(loc, upperBoundInteger);
     }
     else {
-      // Extract bounds from RangePolicy struct.
-      ValueCategory policy = Visit(policyOrUpperBound);
-      CXXRecordDecl* rangePolicyDecl = policyOrUpperBound->getType()->getAsCXXRecordDecl();
-      for(FieldDecl* fd : rangePolicyDecl->fields()) {
-        if(fd->getNameAsString() == "m_begin")
-          lowerBound = CommonFieldLookup(loc, policyOrUpperBound->getType(), fd, policy.val, false).val;
-        else if(fd->getNameAsString() == "m_end")
-          upperBound = CommonFieldLookup(loc, policyOrUpperBound->getType(), fd, policy.val, false).val;
-      }
+      // Have a RangePolicy
+      mlir::Value policy = Visit(policyOrUpperBound).getValue(loc, builder);
+      // Extract bounds from RangePolicy struct, which is represented as llvm.array<2xIndex>
+      llvm::errs() << "\n\n\n\n\n~@#$&^(@#*&$@*(#&$*)(@#&$\n";
+      llvm::errs() << "Is index compatible with LLVMIR dialect? " << mlir::LLVM::isCompatibleType(builder.getIndexType()) << '\n';
+      llvm::errs() << "Is i64 compatible with LLVMIR dialect? " << mlir::LLVM::isCompatibleType(builder.getI64Type()) << '\n';
+      lowerBound = castToIndex(loc, builder.create<LLVM::ExtractValueOp>(loc, policy, 0).getResult());
+      upperBound = castToIndex(loc, builder.create<LLVM::ExtractValueOp>(loc, policy, 1).getResult());
     }
     mlir::Value step = getConstantIndex(1);
     // Evaluate the lambda/functor expression outside of the parallel

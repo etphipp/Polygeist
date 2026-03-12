@@ -1369,6 +1369,19 @@ ValueCategory MLIRScanner::VisitMaterializeTemporaryExpr(
   }
 
   llvm::errs() << "cleanup of materialized not handled";
+  llvm::errs() << "Hello from VisitMaterializeTemporaryExpr!\n";
+  llvm::errs() << "The raw type of the expr: ";
+  expr->getSubExpr()->getType().dump();
+  llvm::errs() << "is array? " << isArray << '\n';
+  llvm::errs() << "is LLVM ABI? " << LLVMABI << '\n';
+  llvm::errs() << "the MLIR type to use: ";
+  getMLIRType(expr->getSubExpr()->getType()).dump();
+  llvm::errs() << '\n';
+  llvm::errs() << "the MLIR type of the value to store: ";
+  v.val.getType().dump();
+  llvm::errs() << '\n';
+  llvm::errs() << "the MLIR value to store: ";
+  v.val.dump();
   auto op = createAllocOp(getMLIRType(expr->getSubExpr()->getType()), nullptr,
                           0, /*isArray*/ isArray, /*LLVMABI*/ LLVMABI);
 
@@ -1624,65 +1637,67 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
     assert(false);
   }
 
-// BMK TODO: rewrite construction of RangePolicy and MDRangePolicy
+  // Rewrite RangePolicy and MDRangePolicy 
+  if (isSimplePolicyType(&*(cons->getType()))) {
+    if (cons->getNumArgs() == 1) {
+      // Treat copy constructor as a no-op (the new copy is just the same value as the argument)
+      // This is valid since these policies are immutable.
+      if (isSimplePolicyType(&*(cons->getArg(0)->getType()))) {
+        auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
+        return ValueCategory(rhs, /*isReference*/ false);
+      }
+    }
 
-//  if (isSimplePolicyType(cons->getType())) {
-//    if (cons->getNumArgs() == 1) {
-//      // The copy constructor, a no-op.
-//      // isSimplePolicyType strips lvalue/rvalue references from the argument type,
-//      // which is what we want since these policies are immutable.
-//      if (isSimplePolicyType(cons->getArg(0)->getType().getTypePtr())) {
-//        auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
-//        return ValueCategory(rhs, /*isReference*/ false);
-//      }
-//    }
-//
-//    // Constructor taking bounds and possibly other optional parameters:
-//    // - RangePolicy takes: [exec,] begin, end [, chunkSize]
-//    //   - begin, end are integers
-//    // - MDRangePolicy takes: [exec,] begin, end [, tiling]
-//    //   - begin, end are either Kokkos::Array, C style integer array, or initializer list
-//    //   - will want to test all of these
-//    if (cons->getNumArgs() > 1) {
-//      auto label = Visit(cons->getArg(0)).getValue(loc, builder);
-//
-//      // Todo:
-//      //   * extract static dimensions
-//      //   * check label is in fact a label
-//      //   * handle rank-0
-//
-//      int64_t rank = getViewRank(cons->getType());
-//      assert(rank > 0);
-//      assert(cons->getNumArgs() >= rank+1); // Kokkos::View uses default arg's for invalid dim's
-//
-//      SmallVector<mlir::Value> dims(rank);
-//      SmallVector<int64_t> shape(rank);
-//      for (int i=0; i<rank; ++i) {
-//        auto arg = Visit(cons->getArg(i+1)).getValue(loc, builder);
-//        if (arg.getType().isIntOrIndex()) {
-//          auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), arg);
-//          dims[i] = arg;
-//          shape[i] = ShapedType::kDynamic;
-//        }
-//        else {
-//          llvm::errs() << "Illegal dimension argument!  AST:\n";
-//          cons->getArg(i)->dump();
-//          llvm::errs() << "Parsed MLIR:\n";
-//          arg.print(llvm::errs());
-//          assert(false);
-//        }
-//      }
-//      auto memRefType = mlir::MemRefType::get(shape,mlir::FloatType::getF64(module->getContext()));
-//      if (op == nullptr)
-//        op = builder.create<memref::AllocOp>(loc, memRefType, dims);
-//      return ValueCategory(op, /*isReference*/ false);
-//    }
-//
-//    // A constructor we can't handle
-//    llvm::errs() << "Unhandled constructor:\n";
-//    cons->dump();
-//    assert(false);
-//  }
+    int policyRank = getPolicyRank(&*(cons->getType()));
+    bool isArray = false;
+    mlir::Type mlirType = Glob.getMLIRType(cons->getType(), &isArray);
+    llvm::errs() << "Got the MLIR type for policy: ";
+    mlirType.dump();
+    llvm::errs() << "Is it an array? " << isArray << '\n';
+
+    // Now handle default constructor: empty iteration space. Each dimension will start and end at 0.
+    if(cons->getNumArgs() == 0) {
+      return ValueCategory(builder.create<mlir::LLVM::ZeroOp>(loc, mlirType).getResult(), false);
+    }
+
+    // Constructors taking bounds and possibly other optional parameters:
+    // - RangePolicy takes: [exec,] begin, end [, chunkSize]
+    //   - begin, end are integers
+    // - MDRangePolicy takes: [exec,] begin, end [, tiling]
+    //   - begin, end are either Kokkos::Array, C style integer array, or initializer list
+    //   - ignore tiling hints if provided
+    // - in both cases, ignore the exec space instance (for now).
+    //
+    // Since we already checked for the copy and default ctors, we must be getting at least 2 args now.
+    clang::Expr* policyBegin;
+    clang::Expr* policyEnd;
+    if(isExecutionSpace(&*(cons->getArg(0)->getType()))) {
+      policyBegin = cons->getArg(1);
+      policyEnd = cons->getArg(2);
+    }
+    else {
+      policyBegin = cons->getArg(0);
+      policyEnd = cons->getArg(1);
+    }
+    // Create an uninitialized value for the policy. We will insert values one at a time.
+    mlir::Value policy = builder.create<mlir::LLVM::UndefOp>(loc, mlirType).getResult();
+    SmallVector<mlir::Value> dimBeginsAndEnds;
+    if(policyRank == 1) {
+      // The policyBegin and policyEnd args should just be integers of some type
+      dimBeginsAndEnds.push_back(Visit(policyBegin).getValue(loc, builder));
+      dimBeginsAndEnds.push_back(Visit(policyEnd).getValue(loc, builder));
+    }
+    else {
+      assert(false && "MD range: extracting the begins/ends not implemented yet!");
+    }
+    // Make sure all dimensions are index typed
+    for(int i = 0; i < 2*policyRank; i++) {
+      mlir::Value bound = castToI64(loc, builder, dimBeginsAndEnds[i]);
+      policy = builder.create<mlir::LLVM::InsertValueOp>(
+          loc, policy, bound, i).getResult();
+    }
+    return ValueCategory(policy, /*isReference*/ false);
+  }
 
   bool isArray = false;
   mlir::Type subType = Glob.getMLIRType(cons->getType(), &isArray);
@@ -5394,7 +5409,7 @@ void MLIRASTConsumer::run() {
 
     // ETP:  skip my_vector constructors
     if (auto CC = dyn_cast<CXXConstructorDecl>(FD)) {
-      if (isViewLike(CC)) {
+      if (isViewLike(CC) || isSimplePolicyType(CC->getType().getTypePtr())) {
         auto name = CGM.getMangledName(GlobalDecl(CC, CXXCtorType::Ctor_Complete)).str();
         name = (PrefixABI + name);
         if (functions.find(name) != functions.end()) {
@@ -5670,14 +5685,15 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
     auto elemMLIR = getMLIRType(clang::QualType(elem, 0), nullptr, true);
     return mlir::MemRefType::get(shape, elemMLIR);
   }
-  // Represent RangePolicy and MDRangePolicy as an array of index storing iteration ranges.
+  // Represent RangePolicy and MDRangePolicy as an array of i64 storing iteration ranges.
   // For example, with rank 2 MDRange: {i_begin, j_begin, i_end, j_end}
   if (isSimplePolicyType(&*qt)) {
+    if (implicitRef)
+      *implicitRef = false;
     // Get the rank of the policy (number of dimensions in iteration space)
     int policyRank = getPolicyRank(&*qt);
-    // Use an LLVM array 
     return LLVM::LLVMArrayType::get(
-        mlir::IndexType::get(module->getContext()), 2 * policyRank);
+        mlir::IntegerType::get(module->getContext(), 64), 2 * policyRank);
   }
 
   if (auto ET = dyn_cast<clang::ElaboratedType>(qt)) {
