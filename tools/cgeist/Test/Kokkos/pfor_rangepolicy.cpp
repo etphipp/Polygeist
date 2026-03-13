@@ -1,0 +1,31 @@
+#include <cstdio>
+#include "Kokkos_Core.hpp"
+
+using vector = Kokkos::View<double*>;
+
+extern "C" void pfor(const vector v)
+{
+  int m = v.extent(0);
+  Kokkos::RangePolicy<> policy(0, m);
+  Kokkos::parallel_for(policy,
+    KOKKOS_LAMBDA(int i)
+    {
+      v(i) = i;
+    });
+}
+
+int main(int argc, char* argv[])
+{
+  // Initialize/finalize only needed for direct Enzyme differentation+compilation
+  // There are LLVM MLIR/IR version mismatch issues when trying to include them in
+  // the Polygeist+Enzyme workflow
+  Kokkos::initialize(argc, argv);
+  {
+    int m = 10;
+    vector v("v", m);
+    pfor(v);
+  }
+  Kokkos::finalize();
+  return 0;
+}
+

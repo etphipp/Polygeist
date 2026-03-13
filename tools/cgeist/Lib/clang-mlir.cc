@@ -960,7 +960,7 @@ ValueCategory MLIRScanner::VisitVarDecl(clang::VarDecl *decl) {
 
   if (auto init = decl->getInit()) {
     // ETP:  let View's go down this branch
-    if ((!isa<InitListExpr>(init) && !isa<CXXConstructExpr>(init)) || isViewLike(init->getType())) {
+    if ((!isa<InitListExpr>(init) && !isa<CXXConstructExpr>(init)) || isViewLike(init->getType()) || isSimplePolicyType(&*init->getType())) {
       auto visit = Visit(init);
       if (!visit.val) {
         decl->dump();
