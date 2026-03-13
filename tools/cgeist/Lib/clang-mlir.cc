@@ -1688,7 +1688,42 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
       dimBeginsAndEnds.push_back(Visit(policyEnd).getValue(loc, builder));
     }
     else {
-      assert(false && "MD range: extracting the begins/ends not implemented yet!");
+      // Helper to extract policyRank values out of arr, which can be either a
+      // C array, Kokkos::Array or initializer list.
+      auto extractArray = [&](clang::Expr* arr) -> SmallVector<mlir::Value> {
+        SmallVector<mlir::Value> elems;
+        llvm::errs() << "<><>><> Extracing elems from type: ";
+        (*arr->getType()).dump();
+        llvm::errs()  << '\n';
+        if(isa<clang::ArrayType>(arr->getType()->getUnqualifiedDesugaredType())) {
+          llvm::errs() << "Have a C style array; extracting the elements...\n";
+          ValueCategory arrVal = Visit(arr);
+          llvm::errs() << "MLIR value is:\n";
+          arrVal.val.dump();
+          llvm::errs() << "with type:\n";
+          arrVal.val.getType().dump();
+          llvm::errs() << "\n\n";
+          for(int i = 0; i < policyRank; i++) {
+            mlir::Value elem = builder.create<mlir::memref::LoadOp>(
+                loc, arrVal.val, getConstantIndex(i)).getResult();
+            elems.push_back(elem);
+          }
+        }
+        else {
+          llvm::errs() << "It's not an ArrayType.\n";
+        }
+        return elems;
+      };
+      dimBeginsAndEnds.append(extractArray(policyBegin));
+      dimBeginsAndEnds.append(extractArray(policyEnd));
+      llvm::errs() << "All begins and ends extracted for MD range: ";
+      for(int i = 0; i < 2*policyRank; i++) {
+        dimBeginsAndEnds[i].dump();
+        llvm::errs() << "with type: ";
+        dimBeginsAndEnds[i].getType().dump();
+        llvm::errs() << '\n';
+      }
+      llvm::errs() << '\n';
     }
     // Make sure all dimensions are index typed
     for(int i = 0; i < 2*policyRank; i++) {
@@ -1845,6 +1880,8 @@ ValueCategory MLIRScanner::CommonArrayLookup(mlir::Location loc,
     builder.getInsertionBlock()->dump();
     function.dump();
     llvm::errs() << "value: " << val << "\n";
+    llvm::errs() << "Expect a memref or pointer to CommonArrayLookup!\n";
+    assert(false);
   }
 
   ValueCategory dref;
