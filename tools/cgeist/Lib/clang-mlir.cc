@@ -1692,38 +1692,32 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
       // C array, Kokkos::Array or initializer list.
       auto extractArray = [&](clang::Expr* arr) -> SmallVector<mlir::Value> {
         SmallVector<mlir::Value> elems;
-        llvm::errs() << "<><>><> Extracing elems from type: ";
-        (*arr->getType()).dump();
-        llvm::errs()  << '\n';
         if(isa<clang::ArrayType>(arr->getType()->getUnqualifiedDesugaredType())) {
-          llvm::errs() << "Have a C style array; extracting the elements...\n";
           ValueCategory arrVal = Visit(arr);
-          llvm::errs() << "MLIR value is:\n";
-          arrVal.val.dump();
-          llvm::errs() << "with type:\n";
-          arrVal.val.getType().dump();
-          llvm::errs() << "\n\n";
           for(int i = 0; i < policyRank; i++) {
             mlir::Value elem = builder.create<mlir::memref::LoadOp>(
                 loc, arrVal.val, getConstantIndex(i)).getResult();
             elems.push_back(elem);
           }
         }
+        else if(getStructName(arr->getType()->getUnqualifiedDesugaredType()) == "Kokkos::Array") {
+          // Kokkos::Array<T, N> is implemented by Polygeist as struct<array<NxT>>.
+          mlir::Value arrVal = Visit(arr).getValue(loc, builder);
+          for(int i = 0; i < policyRank; i++) {
+            SmallVector<int64_t> indices = {0, i};
+            mlir::Value elem = builder.create<LLVM::ExtractValueOp>(loc, arrVal, indices).getResult();
+            elems.push_back(elem);
+          }
+        }
         else {
-          llvm::errs() << "It's not an ArrayType.\n";
+          llvm::errs() << "Unhandled type of MDRangePolicy begin or end argument: ";
+          (*arr->getType()).dump();
+          assert(false);
         }
         return elems;
       };
       dimBeginsAndEnds.append(extractArray(policyBegin));
       dimBeginsAndEnds.append(extractArray(policyEnd));
-      llvm::errs() << "All begins and ends extracted for MD range: ";
-      for(int i = 0; i < 2*policyRank; i++) {
-        dimBeginsAndEnds[i].dump();
-        llvm::errs() << "with type: ";
-        dimBeginsAndEnds[i].getType().dump();
-        llvm::errs() << '\n';
-      }
-      llvm::errs() << '\n';
     }
     // Make sure all dimensions are index typed
     for(int i = 0; i < 2*policyRank; i++) {
