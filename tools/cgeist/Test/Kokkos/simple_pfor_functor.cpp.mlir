@@ -3,15 +3,20 @@ module {
     %c0 = arith.constant 0 : index
     %c1 = arith.constant 1 : index
     %alloca = memref.alloca() : memref<1x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>
-    %cast = memref.cast %alloca : memref<1x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>> to memref<?x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>
     %alloca_0 = memref.alloca() : memref<!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>
     %dim = memref.dim %arg0, %c0 : memref<?xf64>
     %0 = affine.load %alloca_0[] : memref<!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>
     affine.store %0, %alloca[0] : memref<1x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>
-    scf.parallel (%arg1) = (%c0) to (%dim) step (%c1) {
-      %1 = arith.index_cast %arg1 : index to i32
-      func.call @_ZNK7FunctorclEi(%cast, %1) : (memref<?x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>, i32) -> ()
-      scf.yield
+    %1 = "polygeist.memref2pointer"(%alloca) : (memref<1x!llvm.struct<"opaque@polygeist@mlir@struct.Functor", (memref<?xf64>)>>) -> !llvm.ptr
+    %2 = arith.cmpi sgt, %dim, %c0 : index
+    scf.if %2 {
+      %3 = llvm.load %1 : !llvm.ptr -> memref<?xf64>
+      scf.parallel (%arg1) = (%c0) to (%dim) step (%c1) {
+        %4 = arith.index_cast %arg1 : index to i32
+        %5 = arith.sitofp %4 : i32 to f64
+        memref.store %5, %3[%arg1] : memref<?xf64>
+        scf.yield
+      }
     }
     return
   }
