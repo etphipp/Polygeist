@@ -117,5 +117,7 @@ mlir::Value generateScalarConstant(mlir::OpBuilder& builder, mlir::Location loc,
 
 mlir::Value castToI64(mlir::Location loc, mlir::OpBuilder& builder, mlir::Value val);
 
+bool isKokkosMathFunction(std::string fnName);
+
 #endif
 

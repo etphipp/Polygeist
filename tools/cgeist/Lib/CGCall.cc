@@ -586,7 +586,6 @@ MLIRScanner::EmitClangBuiltinCallExpr(clang::CallExpr *expr) {
 }
 
 ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
-
   auto loc = getMLIRLocation(expr->getExprLoc());
   /*
   if (auto ic = dyn_cast<ImplicitCastExpr>(expr->getCallee()))
@@ -604,6 +603,17 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     }
   */
 
+  // Check for math functions in the Kokkos namespace, since many of
+  // these have the same name as std/builtin functions.
+  if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee())) {
+    if (auto *dre = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
+      std::string declName = dre->getDecl()->getQualifiedNameAsString();
+      if (isKokkosMathFunction(declName)) {
+        // Recognized functions by name without namespace prefix
+        return VisitKokkosMathFunction(dre->getDecl()->getNameAsString(), expr);
+      }
+    }
+  }
   auto valEmitted = EmitGPUCallExpr(expr);
   if (valEmitted.second)
     return valEmitted.first;
@@ -664,12 +674,13 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
   // Check for functions in the Kokkos namespace
   if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee())) {
     if (auto *dre = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
+      std::string declName = dre->getDecl()->getQualifiedNameAsString();
       if (auto fd = dyn_cast<FunctionDecl>(dre->getDecl())) {
-        if (fd->getQualifiedNameAsString() == "Kokkos::parallel_for") {
+        if (declName == "Kokkos::parallel_for") {
           VisitKokkosParallel(expr, false);
           return ValueCategory();
         }
-        if (fd->getQualifiedNameAsString() == "Kokkos::parallel_reduce") {
+        if (declName == "Kokkos::parallel_reduce") {
           VisitKokkosParallel(expr, true);
           return ValueCategory();
         }
@@ -779,7 +790,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
         auto array = moo.getValue(loc,builder);
         mlir::MemRefType array_memref = array.getType().cast<MemRefType>();
         const int rank = array_memref.getRank();
-        assert(rank+1 == expr->getNumArgs());
+        assert(unsigned(rank+1) == expr->getNumArgs());
 
         // Get indices (subscripts)
         SmallVector<OpFoldResult> offsets;
@@ -1668,12 +1679,14 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
   }
 
   const auto *callee = EmitCallee(expr->getCallee());
+  /*
   if(callee) {
     llvm::errs() << "  Have callee: ";
     callee->dump();
   }
   else
     llvm::errs() << "  Callee is not a FunctionDecl\n";
+  */
 
   std::set<std::string> funcs = {
       "fread",
@@ -1768,14 +1781,11 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
       }
   }
 
-  llvm::errs() << "** HERE 1\n";
   if (!callee || callee->isVariadic()) {
-    llvm::errs() << "** HERE 2\n";
     bool isReference = expr->isLValue() || expr->isXValue();
     std::vector<mlir::Value> args;
     mlir::Value called;
     if (callee) {
-      llvm::errs() << "** HERE 3\n";
       auto strcmpF = Glob.GetOrCreateLLVMFunction(callee);
       std::vector<clang::QualType> types;
       if (auto CC = dyn_cast<CXXMethodDecl>(callee)) {
@@ -1795,15 +1805,14 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
       called =
           builder.create<mlir::LLVM::CallOp>(loc, strcmpF, args).getResult();
     } else {
-      llvm::errs() << "** HERE 4\n";
       llvm::errs() << "Emitting non-variadic, indirect call (like a lambda or functor)\n";
       mlir::Value fn = Visit(expr->getCallee()).getValue(loc, builder);
       if (auto MT = dyn_cast<MemRefType>(fn.getType())) {
         fn = builder.create<polygeist::Memref2PointerOp>(
             loc, LLVM::LLVMPointerType::get(MT.getElementType(), 0), fn);
       }
-      llvm::errs() << "The callable, in MLIR:\n";
-      fn.dump();
+      //llvm::errs() << "The callable, in MLIR:\n";
+      //fn.dump();
       auto PTF = fn.getType()
                      .cast<LLVM::LLVMPointerType>()
                      .getElementType()
@@ -1830,7 +1839,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
             fn);
 
       args.push_back(fn);
-      auto CT = expr->getType();
+      //auto CT = expr->getType();
       // if (isReference)
       //  CT = Glob.CGM.getContext().getLValueReferenceType(CT);
       SmallVector<mlir::Type> RTs = {rt};
@@ -1870,7 +1879,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
       for (auto *a : expr->arguments()) {
         bool isRef = false;
         bool isArray = false;
-        if (i < types.size()) {
+        if (unsigned(i) < types.size()) {
           isRef = types[i]->isReferenceType();
           // auto inf = FI->arguments()[i].info;
           // isRef |= inf.isIndirect();
@@ -1896,7 +1905,7 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
         } else {
           v = sub.getValue(loc, builder);
         }
-        if (i < FI->arg_size()) {
+        if (unsigned(i) < FI->arg_size()) {
           // TODO expand full calling conv
           /*
           auto inf = FI->arguments()[i].info;
@@ -2050,7 +2059,6 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     else
       return ValueCategory();
   }
-  llvm::errs() << "** HERE 5\n";
 
   auto tocall = EmitDirectCallee(callee);
   llvm::errs() << "tocall: " << tocall.getSymName() << "\n";
@@ -2059,7 +2067,6 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
   QualType objType;
 
   if (auto *CC = dyn_cast<CXXMemberCallExpr>(expr)) {
-    llvm::errs() << "** HERE 6\n";
     ValueCategory obj = Visit(CC->getImplicitObjectArgument());
     objType = CC->getObjectType();
     if (!obj.val) {
@@ -2225,3 +2232,108 @@ void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
   Glob.lambdaCallsToInline.push_back(newCall);
 }
 
+ValueCategory MLIRScanner::VisitKokkosMathFunction(const std::string& name, clang::CallExpr* expr) {
+  mlir::Location loc = getMLIRLocation(expr->getExprLoc());
+  // The Kokkos functions are generic, but usually all arg and return type match
+  // (unless the function returns bool)
+  auto args = expr->arguments();
+  mlir::Type type;
+  if(name != "nan" && expr->getNumArgs())
+    type = Glob.getMLIRType(expr->getArg(0)->getType());
+  else
+    type = Glob.getMLIRType(expr->getType());
+  // Evaluate the arguments, unless the function is nan (then we ignore the string argument).
+  SmallVector<mlir::Value> argVals;
+  if(name != "nan") {
+    for(Expr* a : args) {
+      argVals.push_back(Visit(a).getValue(loc, builder));
+    }
+  }
+  // Handle special cases now
+  if(name == "nan") {
+    return ValueCategory(builder.create<arith::ConstantOp>(loc, type, mlir::FloatAttr::get(type, std::nan(""))).getResult(), false);
+  }
+  if(name == "abs" && type.isIntOrIndex()) {
+    // abs in math dialect has separate ops for integers and floats
+    return ValueCategory(builder.create<math::AbsIOp>(loc, argVals[0]).getResult(), false);
+  }
+  // fmod, fmin, fmax all live in arith dialect.
+  if(name == "fmod") {
+    return ValueCategory(builder.create<arith::RemFOp>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+  if(name == "fmin") {
+    return ValueCategory(builder.create<arith::MinNumFOp>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+  if(name == "fmax") {
+    return ValueCategory(builder.create<arith::MaxNumFOp>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+  // Implement fdim(x,y) as max(0, x-y)
+  if(name == "fdim") {
+    mlir::Value zero = builder.create<arith::ConstantOp>(loc, type, mlir::FloatAttr::get(type, 0.0)).getResult();
+    mlir::Value diff = builder.create<arith::SubFOp>(loc, argVals[0], argVals[1]);
+    return ValueCategory(builder.create<arith::MaximumFOp>(loc, diff, zero).getResult(), false);
+  }
+  if(name == "hypot") {
+    mlir::Value term1 = builder.create<arith::MulFOp>(loc, argVals[0], argVals[0]).getResult();
+    mlir::Value term2 = builder.create<arith::MulFOp>(loc, argVals[1], argVals[1]).getResult();
+    mlir::Value sum = builder.create<arith::AddFOp>(loc, term1, term2).getResult();
+    if(expr->getNumArgs() == 3u) {
+      mlir::Value term3 = builder.create<arith::MulFOp>(loc, argVals[2], argVals[2]).getResult();
+      sum = builder.create<arith::AddFOp>(loc, sum, term3).getResult();
+    }
+    return ValueCategory(builder.create<math::SqrtOp>(loc, sum).getResult(), false);
+  }
+  if(name == "fma") {
+    return ValueCategory(builder.create<math::FmaOp>(loc, argVals[0], argVals[1], argVals[2]).getResult(), false);
+  }
+  if(name == "pow") {
+    return ValueCategory(builder.create<math::PowFOp>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+  if(name == "atan2") {
+    return ValueCategory(builder.create<math::Atan2Op>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+  if(name == "copysign") {
+    return ValueCategory(builder.create<math::CopySignOp>(loc, argVals[0], argVals[1]).getResult(), false);
+  }
+
+#define HANDLE_UNARY(fnName, opName) \
+  if(name == fnName) \
+    return ValueCategory(builder.create<mlir::math::opName>(loc, argVals[0]).getResult(), false);
+
+  HANDLE_UNARY("abs", AbsFOp);
+  HANDLE_UNARY("fabs", AbsFOp);
+  HANDLE_UNARY("exp", ExpOp);
+  HANDLE_UNARY("exp2", Exp2Op);
+  HANDLE_UNARY("expm1", ExpM1Op);
+  HANDLE_UNARY("log", LogOp);
+  HANDLE_UNARY("log10", Log10Op);
+  HANDLE_UNARY("log2", Log2Op);
+  HANDLE_UNARY("log1p", Log1pOp);
+  HANDLE_UNARY("sqrt", SqrtOp);
+  HANDLE_UNARY("cbrt", CbrtOp);
+  HANDLE_UNARY("sin", SinOp);
+  HANDLE_UNARY("cos", CosOp);
+  HANDLE_UNARY("tan", TanOp);
+  // For commented out ops, polygeist's MLIR version doesn't have them in the math dialect yet
+  // HANDLE_UNARY("asin", AsinOp);
+  // HANDLE_UNARY("acos", AcosOp);
+  HANDLE_UNARY("atan", AtanOp);
+  HANDLE_UNARY("erf", ErfOp);
+  //HANDLE_UNARY("erfc", ErfcOp);
+  HANDLE_UNARY("ceil", CeilOp);
+  HANDLE_UNARY("floor", FloorOp);
+  HANDLE_UNARY("trunc", TruncOp);
+  //HANDLE_UNARY("isfinite", IsFiniteOp);
+  //HANDLE_UNARY("isinf", IsInfOp);
+  //HANDLE_UNARY("isnan", IsNaNOp);
+  //HANDLE_UNARY("isnormal", IsNormalOp);
+  HANDLE_UNARY("rsqrt", RsqrtOp);
+  HANDLE_UNARY("round", RoundOp);
+
+#undef HANDLE_UNARY
+
+  llvm::errs() << "ERROR: unrecognized Kokkos math function: " << name << '\n';
+  llvm::errs() << "from call:\n";
+  expr->dump();
+  return ValueCategory();
+}

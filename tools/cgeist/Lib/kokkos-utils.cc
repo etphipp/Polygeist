@@ -180,9 +180,6 @@ bool isExecutionSpace(const clang::Type* t) {
   auto rd1 = t->getAsRecordDecl();
   auto rd2 = t_execution_space->getAsRecordDecl();
   bool result = rd1 && (rd1 == rd2);
-  llvm::errs() << "@@@ BMK: Checking if type ";
-  t->dump();
-  llvm::errs() << " is a Kokkos exec space. Result: " << result << '\n';
   return result;
 }
 
@@ -266,4 +263,55 @@ mlir::Value castToI64(mlir::Location loc, mlir::OpBuilder& builder, mlir::Value 
   }
   mlir::Type dstType = builder.getI64Type();
   return builder.create<arith::ExtSIOp>(loc, dstType, val).getResult();
+}
+
+bool isKokkosMathFunction(std::string fnName) {
+  SmallVector<std::string> prefixes = {"", "Kokkos::", "std::", "sycl::"};
+#define HANDLE_CASE(str) \
+  for(const std::string& prefix : prefixes) { \
+    if(fnName == prefix + str) { \
+      return true; \
+    } \
+  }
+  HANDLE_CASE("abs");
+  HANDLE_CASE("fabs");
+  HANDLE_CASE("exp");
+  HANDLE_CASE("exp2");
+  HANDLE_CASE("expm1");
+  HANDLE_CASE("log");
+  HANDLE_CASE("log10");
+  HANDLE_CASE("log2");
+  HANDLE_CASE("log1p");
+  HANDLE_CASE("sqrt");
+  HANDLE_CASE("cbrt");
+  HANDLE_CASE("sin");
+  HANDLE_CASE("cos");
+  HANDLE_CASE("tan");
+  //HANDLE_CASE("asin");
+  //HANDLE_CASE("acos");
+  HANDLE_CASE("atan");
+  HANDLE_CASE("erf");
+  //HANDLE_CASE("erfc");
+  HANDLE_CASE("ceil");
+  HANDLE_CASE("floor");
+  HANDLE_CASE("trunc");
+  //HANDLE_CASE("isfinite");
+  //HANDLE_CASE("isinf");
+  //HANDLE_CASE("isnan");
+  //HANDLE_CASE("isnormal");
+  HANDLE_CASE("rsqrt");
+  HANDLE_CASE("round");
+  HANDLE_CASE("pow");
+  HANDLE_CASE("atan2");
+  HANDLE_CASE("nan");
+  HANDLE_CASE("abs");
+  HANDLE_CASE("fmod");
+  HANDLE_CASE("fmin");
+  HANDLE_CASE("fmax");
+  HANDLE_CASE("fdim");
+  HANDLE_CASE("hypot");
+  HANDLE_CASE("fma");
+  HANDLE_CASE("copysign");
+#undef HANDLE_CASE
+  return false;
 }

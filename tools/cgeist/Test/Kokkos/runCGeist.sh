@@ -19,8 +19,8 @@ if [ -z "$cgeist_bin" ]; then
 fi
 
 DEBUG_FLAGS=
-#DEBUG_FLAGS="--pm-enable-printing"
-cgeist_cmd="$cgeist_bin $1 $DEBUG_FLAGS --eliminate-polygeist-pointer --function=$2 --sysroot=/usr -I /usr/lib/gcc/x86_64-redhat-linux/11/include -I $KOKKOS_ROOT/include --show-ast -S -o $1.mlir"
+#DEBUG_FLAGS="--pm-enable-printing --show-ast"
+cgeist_cmd="$cgeist_bin $1 $DEBUG_FLAGS --eliminate-polygeist-pointer --function=$2 --sysroot=/usr -I /usr/lib/gcc/x86_64-redhat-linux/11/include -I $KOKKOS_ROOT/include -S -o $1.mlir"
 
 echo "Full command: ${cgeist_cmd}"
 $cgeist_cmd
