@@ -1,0 +1,25 @@
+module {
+  func.func @preduce(%arg0: memref<?xf32>) -> f32 attributes {llvm.linkage = #llvm.linkage<external>} {
+    %cst = arith.constant 0.000000e+00 : f32
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %dim = memref.dim %arg0, %c0 : memref<?xf32>
+    %0 = arith.cmpi sgt, %dim, %c0 : index
+    %1 = scf.if %0 -> (f32) {
+      %2 = scf.parallel (%arg1) = (%c0) to (%dim) step (%c1) init (%cst) -> f32 {
+        %3 = memref.load %arg0[%arg1] : memref<?xf32>
+        %4 = arith.addf %3, %cst : f32
+        scf.reduce(%4)  : f32 {
+        ^bb0(%arg2: f32, %arg3: f32):
+          %5 = arith.addf %arg2, %arg3 : f32
+          scf.reduce.return %5 : f32
+        }
+        scf.yield
+      }
+      scf.yield %2 : f32
+    } else {
+      scf.yield %cst : f32
+    }
+    return %1 : f32
+  }
+}

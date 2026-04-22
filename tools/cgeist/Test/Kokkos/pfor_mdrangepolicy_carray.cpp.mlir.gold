@@ -1,0 +1,24 @@
+module {
+  func.func @pfor(%arg0: memref<?x?xf64>) attributes {llvm.linkage = #llvm.linkage<external>} {
+    %c0 = arith.constant 0 : index
+    %c2_i32 = arith.constant 2 : i32
+    %c0_i32 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : index
+    %dim = memref.dim %arg0, %c0 : memref<?x?xf64>
+    %dim_0 = memref.dim %arg0, %c1 : memref<?x?xf64>
+    scf.parallel (%arg1, %arg2) = (%c0, %c0) to (%dim, %dim_0) step (%c1, %c1) {
+      %0 = arith.index_cast %arg1 : index to i32
+      %1 = arith.index_cast %arg2 : index to i32
+      %2 = arith.addi %0, %1 : i32
+      %3 = arith.remsi %2, %c2_i32 : i32
+      %4 = arith.cmpi ne, %3, %c0_i32 : i32
+      scf.if %4 {
+        %5 = memref.load %arg0[%arg1, %arg2] : memref<?x?xf64>
+        %6 = arith.negf %5 : f64
+        memref.store %6, %arg0[%arg1, %arg2] : memref<?x?xf64>
+      }
+      scf.yield
+    }
+    return
+  }
+}
