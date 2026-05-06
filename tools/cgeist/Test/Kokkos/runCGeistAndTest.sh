@@ -1,7 +1,7 @@
 ./runCGeist.sh $1 $2 &> /dev/null
 diff $1.mlir $1.mlir.gold &> /dev/null
 if [ $? -eq 0 ]; then
-  echo "  PASSED: test $1 passed."
+  echo "  PASSED: $1"
 else
-  echo "* FAILED: test $1, check diff."
+  echo "* FAILED: $1, re-run and check diff"
 fi

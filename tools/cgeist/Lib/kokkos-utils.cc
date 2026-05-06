@@ -162,12 +162,34 @@ bool isStringLike(const clang::Type* t) {
 }
 
 bool isSimplePolicyType(const clang::Type* t) {
-  if(getStructName(t) == "Kokkos::RangePolicy")
+  if(isNestedPolicyType(t))
     return true;
-  if(getStructName(t) == "Kokkos::MDRangePolicy")
+  auto tname = getStructName(t);
+  if(tname == "Kokkos::RangePolicy")
+    return true;
+  if(tname == "Kokkos::MDRangePolicy")
     return true;
   //TODO: handle nested policies here
   return false;
+}
+
+bool isNestedPolicyType(const clang::Type* t) {
+  auto tname = getStructName(t);
+  if(tname == "Kokkos::Impl::TeamThreadRangeBoundariesStruct")
+    return true;
+  if(tname == "Kokkos::Impl::ThreadVectorRangeBoundariesStruct")
+    return true;
+  if(tname == "Kokkos::Impl::TeamVectorRangeBoundariesStruct")
+    return true;
+  return false;
+}
+
+bool isTeamPolicyType(const clang::Type* t) {
+  return getStructName(t) == "Kokkos::TeamPolicy";
+}
+
+bool isTeamMemberType(const clang::Type* t) {
+  return getStructName(t) == "Kokkos::Impl::HostThreadTeamMember";
 }
 
 bool isExecutionSpace(const clang::Type* t) {
@@ -187,9 +209,20 @@ bool isExecutionSpace(const clang::Type* t) {
 // For example, RangePolicy<> is rank 1 and MDRangePolicy<Rank<N>> is rank N.
 int getPolicyRank(const clang::Type* t) {
   t = removeReferenceAndQualifiers(t);
-  if(getStructName(t) == "Kokkos::RangePolicy")
+  llvm::errs() << "Hello from getPolicyRank: passed a value of type: ";
+  t->dump();
+  llvm::errs() << '\n';
+  llvm::errs() << "If it's a struct, its name is: " << getStructName(t) << '\n';
+  auto tname = getStructName(t);
+  if(tname == "Kokkos::RangePolicy")
     return 1;
-  assert(getStructName(t) == "Kokkos::MDRangePolicy" && "getPolicyRank called with type that is not a Kokkos exec policy");
+  if(tname == "Kokkos::Impl::TeamThreadRangeBoundariesStruct")
+    return 1;
+  if(tname == "Kokkos::Impl::ThreadVectorRangeBoundariesStruct")
+    return 1;
+  if(tname == "Kokkos::Impl::TeamVectorRangeBoundariesStruct")
+    return 1;
+  assert(tname == "Kokkos::MDRangePolicy" && "getPolicyRank called with type that is not a Kokkos exec policy");
   // get rank value (constexpr field)
   if (const RecordType *RT = dyn_cast<RecordType>(t)) {
     if (const CXXRecordDecl *CXRD = dyn_cast<CXXRecordDecl>(RT->getDecl())) {
@@ -262,6 +295,10 @@ mlir::Value castToI64(mlir::Location loc, mlir::OpBuilder& builder, mlir::Value 
     return val;
   }
   mlir::Type dstType = builder.getI64Type();
+  if(srcType.isIndex()) {
+    // use IndexCastOp
+    return builder.create<arith::IndexCastOp>(loc, dstType, val).getResult();
+  }
   return builder.create<arith::ExtSIOp>(loc, dstType, val).getResult();
 }
 

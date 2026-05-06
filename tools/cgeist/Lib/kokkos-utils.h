@@ -51,8 +51,17 @@ std::string getStructName(const clang::Type* t);
 bool isStringLike(const clang::Type* t);
 
 // is t a RangePolicy or MDRangePolicy?
-// TODO: support any level of nesting: [TeamThread, TeamVector, ThreadVector][Range, MDRange]
+// TODO: support MDRange at any level of nesting: TeamThread, TeamVector, ThreadVector
 bool isSimplePolicyType(const clang::Type* t);
+
+// is t a nested policy type (TeamThread, TeamVector, ThreadVector)?
+bool isNestedPolicyType(const clang::Type* t);
+
+// is t a TeamPolicy<...>?
+bool isTeamPolicyType(const clang::Type* t);
+
+// is t a TeamPolicy<...>::member_type?
+bool isTeamMemberType(const clang::Type* t);
 
 // is t a Kokkos execution space (for any backend)?
 bool isExecutionSpace(const clang::Type* t);

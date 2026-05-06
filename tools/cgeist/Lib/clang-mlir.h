@@ -438,7 +438,13 @@ public:
 
   // Translate a Kokkos::parallel_for or parallel_reduce into an scf.parallel op.
   // It returns void since these never directly return any results.
+  //
+  // This dispatches to either VisitKokkosRangeParallel or VisitKokkosTeamParallel
+  // depending on the policy type.
   void VisitKokkosParallel(clang::CallExpr *expr, bool isReduce);
+
+  void VisitKokkosRangeParallel(clang::CallExpr *expr, bool isReduce);
+  void VisitKokkosTeamParallel(clang::CallExpr *expr, bool isReduce);
 
   // Emit a call to a Kokkos math function, which produces exactly one scalar value.
   // name must include the Kokkos:: namespace specifier.

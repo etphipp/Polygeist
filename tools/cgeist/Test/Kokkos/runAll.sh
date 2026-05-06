@@ -9,4 +9,7 @@
 ./runCGeistAndTest.sh simple_preduce.cpp preduce &
 ./runCGeistAndTest.sh simple_preduce2.cpp preduce &
 
+./runCGeistAndTest.sh gemv.cpp gemv &
+./runCGeistAndTest.sh gemm.cpp gemm &
+
 wait

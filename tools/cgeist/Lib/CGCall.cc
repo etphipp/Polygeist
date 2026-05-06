@@ -816,6 +816,22 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
     }
   }
 
+  // BMK: replace TeamPolicy::member_type::league_rank() call with llvm.extractvalue
+  if (auto *cc = dyn_cast<CXXMemberCallExpr>(expr)) {
+    if (auto *me = dyn_cast<MemberExpr>(cc->getCallee())) {
+      if (isTeamMemberType(&*(me->getBase()->getType()))) {
+        if (auto *sr = dyn_cast<NamedDecl>(me->getMemberDecl())) {
+          if (sr->getIdentifier() && sr->getName() == "league_rank") {
+            assert(cc->getNumArgs() == 0);
+            mlir::Value member = Visit(cc->getImplicitObjectArgument()).getValue(loc, builder);
+            mlir::Value leagueRank = builder.create<LLVM::ExtractValueOp>(loc, member, 1);
+            return ValueCategory(leagueRank, false);
+          }
+        }
+      }
+    }
+  }
+
   if (auto *ic = dyn_cast<ImplicitCastExpr>(expr->getCallee()))
     if (auto *sr = dyn_cast<DeclRefExpr>(ic->getSubExpr())) {
       if (sr->getDecl()->getIdentifier() &&
@@ -2089,6 +2105,21 @@ ValueCategory MLIRScanner::VisitCallExpr(clang::CallExpr *expr) {
 }
 
 void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
+  Expr* policyOrUpperBound = nullptr;
+  if(isStringLike(expr->getArg(0)->getType().getTypePtr())) {
+    // Have a label
+    policyOrUpperBound = expr->getArg(1);
+  }
+  else {
+    policyOrUpperBound = expr->getArg(0);
+  }
+  if(isTeamPolicyType(&*(policyOrUpperBound->getType())))
+    VisitKokkosTeamParallel(expr, isReduce);
+  else
+    VisitKokkosRangeParallel(expr, isReduce);
+}
+
+void MLIRScanner::VisitKokkosRangeParallel(clang::CallExpr *expr, bool isReduce) {
   auto loc = getMLIRLocation(expr->getExprLoc());
   // parallel_for possible arguments:
   // ([label,] policy, functor/lambda)
@@ -2102,7 +2133,8 @@ void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
   Expr* functorOrLambda = nullptr;
   // TODO: Support multiple reducers.
   // TODO: Support reducer types other than implict Kokkos::Sum.
-  //       Current version works when reducer is a reference to scalar.
+  // TODO: Current version works when reducer is a reference to scalar, but Kokkos also allows
+  // a view for this argument.
   Expr* reducer = nullptr;
   ValueCategory reducerMLIR;
   // parallel_for can have hidden default parameters for SFINAE, which we want to ignore here.
@@ -2201,6 +2233,141 @@ void MLIRScanner::VisitKokkosParallel(clang::CallExpr *expr, bool isReduce) {
     mlir::Type paramType = lambdaCallee.getArgumentTypes()[1 + i];
     args.push_back(castFromIndex(loc, paramType, iv));
   }
+  if(isReduce)
+    args.push_back(reducerTerm);
+  mlir::func::CallOp newCall = builder.create<CallOp>(loc, lambdaCallee, args);
+  // For reductions: after calling the body, pass the value held in reducerTerm to scf.reduce
+  if(isReduce) {
+    mlir::Value reducerTermValue = builder.create<memref::LoadOp>(loc, reducerTerm, getConstantIndex(0)).getResult();
+    auto redOp = builder.create<scf::ReduceOp>(loc, reducerTermValue);
+    Block *redBlock = &redOp.getRegion().getBlocks().front();
+    builder.setInsertionPointToEnd(redBlock);
+    mlir::Value lhs = redBlock->getArgument(0);
+    mlir::Value rhs = redBlock->getArgument(1);
+    // TODO: compute the other types of reductions here
+    mlir::Value updated;
+    // TODO: do these two cases support all the possible scalar types for sum-reduce we care about in Kokkos?
+    if (isa<mlir::IntegerType>(lhs.getType()))
+      updated = builder.create<arith::AddIOp>(loc, lhs, rhs).getResult();
+    else
+      updated = builder.create<arith::AddFOp>(loc, lhs, rhs).getResult();
+    builder.create<scf::ReduceReturnOp>(loc, updated);
+  }
+  builder.setInsertionPointAfter(parallel);
+  if(isReduce) {
+    // Now that the body is fully constructed, store the scf.parallel's result into the reducer value.
+    mlir::Value reductionResult = parallel.getResult(0);
+    //builder.create<memref::StoreOp>(loc, reductionResult, reducerMLIR, getConstantIndex(0));
+    reducerMLIR.store(loc, builder, reductionResult);
+  }
+  // Remember to inline the body call later
+  Glob.lambdaCallsToInline.push_back(newCall);
+}
+
+// Parallel for/reduce with TeamPolicy
+void MLIRScanner::VisitKokkosTeamParallel(clang::CallExpr *expr, bool isReduce) {
+  // Outermost loop is a simple 1D scf.parallel from 0 to league size.
+  auto loc = getMLIRLocation(expr->getExprLoc());
+  // parallel_for possible arguments:
+  // ([label,] policy, functor/lambda)
+  // The label is ignored when generating the MLIR.
+  //
+  // parallel_reduce possible arguments:
+  // ([label,] policy, functor/lambda, reducers...)
+  Expr* policy = nullptr;
+  Expr* functorOrLambda = nullptr;
+  // TODO: Support multiple reducers.
+  // TODO: Support reducer types other than implict Kokkos::Sum.
+  //       Current version works when reducer is a reference to scalar.
+  Expr* reducer = nullptr;
+  ValueCategory reducerMLIR;
+  // parallel_for can have hidden default parameters for SFINAE, which we want to ignore here.
+  if(isStringLike(expr->getArg(0)->getType().getTypePtr())) {
+    // Have a label
+    policy = expr->getArg(1);
+    functorOrLambda = expr->getArg(2);
+    if(isReduce)
+      reducer = expr->getArg(3);
+  }
+  else {
+    policy = expr->getArg(0);
+    functorOrLambda = expr->getArg(1);
+    if(isReduce)
+      reducer = expr->getArg(2);
+  }
+  // Get the scalar type used for the reduction, if any
+  mlir::Type reductionValueType;
+  if(isReduce) {
+    reducerMLIR = Visit(reducer);  //.getValue(loc, builder);
+    reductionValueType = Glob.getMLIRType(clang::QualType(removeReferenceAndQualifiers(reducer->getType().getTypePtr()), 0));
+  }
+  mlir::Value policyMLIR = Visit(policy).getValue(loc, builder);
+  mlir::Value leagueSize = castToIndex(loc, builder.create<LLVM::ExtractValueOp>(loc, policyMLIR, 0).getResult());
+  mlir::Value teamSize = castToIndex(loc, builder.create<LLVM::ExtractValueOp>(loc, policyMLIR, 1).getResult());
+  mlir::Value vectorLength = castToIndex(loc, builder.create<LLVM::ExtractValueOp>(loc, policyMLIR, 2).getResult());
+  mlir::Value step = getConstantIndex(1);
+  // Evaluate the lambda/functor expression outside of the parallel
+  auto functorOrLambdaMLIR = Visit(functorOrLambda);
+  CXXRecordDecl* lambdaDecl = functorOrLambda->getType()->getAsCXXRecordDecl();
+  assert(lambdaDecl && "Expect type of functor/lambda object to be a CXXRecordDecl!");
+  CXXMethodDecl* lambdaOperator = lambdaDecl->getLambdaCallOperator();
+  if(!lambdaOperator) {
+    // Look up the operator() method of lambdaDecl.
+    for(CXXMethodDecl* m : lambdaDecl->methods()) {
+      if(m->getOverloadedOperator() == clang::OO_Call) {
+        lambdaOperator = m;
+        break;
+      }
+    }
+  }
+  llvm::errs() << "<><><> Hello from visit team parallel. De-sugared lambda arg types (clang):\n";
+  for(auto param : lambdaOperator->parameters()) {
+    removeReferenceAndQualifiers(&*(param->getType()))->dump();
+    llvm::errs() << '\n';
+  }
+  mlir::func::FuncOp lambdaCallee = EmitDirectCallee(lambdaOperator);
+  // Build the outermost scf.parallel
+  mlir::scf::ParallelOp parallel;
+  mlir::Value reductionIdentity;
+  if(isReduce) {
+    // TODO: use correct identities for other kinds of reduction here (e.g. 1 for Prod)
+    reductionIdentity = generateScalarConstant(builder, loc, reductionValueType, 0);
+    parallel = builder.create<scf::ParallelOp>(loc, getConstantIndex(0), leagueSize, getConstantIndex(1), reductionIdentity);
+  }
+  else {
+    parallel = builder.create<scf::ParallelOp>(loc, getConstantIndex(0), leagueSize, getConstantIndex(1));
+  }
+  ValueRange ivs = parallel.getInductionVars();
+  builder.setInsertionPointToStart(parallel.getBody());
+  // If performing a reduction, allocate a temporary value to store the update term from this iteration.
+  // Initialize it to the reduction identity.
+  mlir::Value reducerTerm;
+  if(isReduce) {
+    auto termType = MemRefType::get({1}, reductionValueType);
+    reducerTerm = builder.create<memref::AllocaOp>(loc, termType).getResult();
+    builder.create<memref::StoreOp>(loc, reductionIdentity, reducerTerm, getConstantIndex(0));
+  }
+  SmallVector<mlir::Value> args;
+  args.push_back(functorOrLambdaMLIR.val);
+  llvm::errs() << "<><><> Hello from visit team parallel. Lambda arg types (MLIR):\n";
+  for(auto& t : lambdaCallee.getArgumentTypes()) {
+    t.dump();
+    llvm::errs() << '\n';
+  }
+  mlir::Type teamMemType = lambdaCallee.getArgumentTypes()[1];
+  size_t numIVs = ivs.size();
+  assert(numIVs == size_t(1) && "Outermost scf.parallel for a TeamPolicy loop should have exactly one IV");
+  // Recall that team member is represented as array<4 x i64>: league size, league rank, team size, team rank
+  // The one induction variable in the outer scf.parallel is simply the league rank.
+  // Build the team member from these 4 values.
+  mlir::Value teamMem = builder.create<mlir::LLVM::UndefOp>(loc, teamMemType).getResult();
+  teamMem = builder.create<mlir::LLVM::InsertValueOp>(loc, teamMem, castToI64(loc, builder, leagueSize), 0).getResult();
+  teamMem = builder.create<mlir::LLVM::InsertValueOp>(loc, teamMem, castToI64(loc, builder, ivs[0]), 1).getResult();
+  teamMem = builder.create<mlir::LLVM::InsertValueOp>(loc, teamMem, castToI64(loc, builder, teamSize), 2).getResult();
+  // TODO: handle team rank properly in kernels where it is used.
+  // This will require simulating a 3D parallel loop (leagueSize x teamSize x vectorLength)
+  teamMem = builder.create<mlir::LLVM::InsertValueOp>(loc, teamMem, castToI64(loc, builder, getConstantIndex(0)), 3).getResult();
+  args.push_back(teamMem);
   if(isReduce)
     args.push_back(reducerTerm);
   mlir::func::CallOp newCall = builder.create<CallOp>(loc, lambdaCallee, args);

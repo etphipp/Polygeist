@@ -98,6 +98,11 @@ void ValueCategory::store(mlir::Location loc, mlir::OpBuilder &builder,
         toStore = builder.create<polygeist::Pointer2MemrefOp>(loc, MT, toStore);
       }
     }
+    llvm::errs() << "Generating ValueCategory store. Value type is:\n";
+    toStore.getType().dump();
+    llvm::errs() << "and target element type is:\n";
+    val.getType().cast<MemRefType>().getElementType().dump();
+    llvm::errs() <<  '\n';
     assert(toStore.getType() ==
                val.getType().cast<MemRefType>().getElementType() &&
            "expect same type");

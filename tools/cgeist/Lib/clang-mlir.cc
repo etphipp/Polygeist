@@ -1666,16 +1666,34 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
     // - MDRangePolicy takes: [exec,] begin, end [, tiling]
     //   - begin, end are either Kokkos::Array, C style integer array, or initializer list
     //   - ignore tiling hints if provided
+    // - Nested 1D policies always take a team handle as first argument, then (end) or (begin, end)
     // - in both cases, ignore the exec space instance (for now).
     //
     // Since we already checked for the copy and default ctors, we must be getting at least 2 args now.
     clang::Expr* policyBegin;
     clang::Expr* policyEnd;
-    if(isExecutionSpace(&*(cons->getArg(0)->getType()))) {
+    if(isNestedPolicyType(&*(cons->getType()))) {
+      assert(policyRank == 1 && "Not yet supporting multi-dimensional nested policies");
+      if(policyRank == 1) {
+        if(cons->getNumArgs() == 2) {
+          // Args are (team member, end). begin is implicit 0
+          policyBegin = nullptr;
+          policyEnd = cons->getArg(1);
+        }
+        else {
+          // Args are (team member, begin, end)
+          policyBegin = cons->getArg(1);
+          policyEnd = cons->getArg(2);
+        }
+      }
+    }
+    else if(isExecutionSpace(&*(cons->getArg(0)->getType()))) {
+      // Args are (exec space, begin, end) and this is not a nested policy
       policyBegin = cons->getArg(1);
       policyEnd = cons->getArg(2);
     }
     else {
+      // Args are (begin, end) and this is not a nested policy
       policyBegin = cons->getArg(0);
       policyEnd = cons->getArg(1);
     }
@@ -1683,8 +1701,11 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
     mlir::Value policy = builder.create<mlir::LLVM::UndefOp>(loc, mlirType).getResult();
     SmallVector<mlir::Value> dimBeginsAndEnds;
     if(policyRank == 1) {
-      // The policyBegin and policyEnd args should just be integers of some type
-      dimBeginsAndEnds.push_back(Visit(policyBegin).getValue(loc, builder));
+      // The policyBegin (if provided) and policyEnd args should just be integers of some type
+      if(policyBegin)
+        dimBeginsAndEnds.push_back(Visit(policyBegin).getValue(loc, builder));
+      else
+        dimBeginsAndEnds.push_back(getConstantIndex(0));
       dimBeginsAndEnds.push_back(Visit(policyEnd).getValue(loc, builder));
     }
     else {
@@ -1724,6 +1745,59 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
       mlir::Value bound = castToI64(loc, builder, dimBeginsAndEnds[i]);
       policy = builder.create<mlir::LLVM::InsertValueOp>(
           loc, policy, bound, i).getResult();
+    }
+    return ValueCategory(policy, /*isReference*/ false);
+  }
+
+  if (isTeamPolicyType(&*(cons->getType()))) {
+    if (cons->getNumArgs() == 1) {
+      // Treat copy constructor as a no-op (the new copy is just the same value as the argument)
+      // This is valid since these policies are immutable.
+      auto rhs = Visit(cons->getArg(0)).getValue(loc, builder);
+      return ValueCategory(rhs, /*isReference*/ false);
+    }
+    bool isArray = false;
+    mlir::Type mlirType = Glob.getMLIRType(cons->getType(), &isArray);
+    SmallVector<mlir::Value> params;
+    // TeamPolicy ctor args: either none, or:
+    // [exec,] league size, team size [, vectorLength]
+    if (cons->getNumArgs() == 0) {
+      // Default constructor: use league size 0, team size AUTO (represented as 1) and
+      // vector length 1
+      params.push_back(getConstantIndex(0));
+      params.push_back(getConstantIndex(1));
+      params.push_back(getConstantIndex(1));
+    }
+    else {
+      int leagueSizeArgIndex = 0;
+      if(isExecutionSpace(&*(cons->getArg(0)->getType()))) {
+        leagueSizeArgIndex = 1;
+      }
+      // League size
+      params.push_back(Visit(cons->getArg(leagueSizeArgIndex + 0)).getValue(loc, builder));
+      // Team size (evaluates to either an integer, or some other type AUTO_t)
+      mlir::Value teamSizeRaw = Visit(cons->getArg(leagueSizeArgIndex + 0)).getValue(loc, builder);
+      if(teamSizeRaw.getType().isIntOrIndex()) {
+        params.push_back(teamSizeRaw);
+      }
+      else {
+        params.push_back(getConstantIndex(1));
+      }
+      if(leagueSizeArgIndex + 2 < cons->getNumArgs()) {
+        // Also have an explicit vector length
+        params.push_back(Visit(cons->getArg(leagueSizeArgIndex + 2)).getValue(loc, builder));
+      }
+      else {
+        params.push_back(getConstantIndex(1));
+      }
+    }
+    // Create an uninitialized value for the policy. We will insert values one at a time.
+    mlir::Value policy = builder.create<mlir::LLVM::UndefOp>(loc, mlirType).getResult();
+    assert(params.size() == size_t(3));
+    for(int i = 0; i < 3; i++) {
+      mlir::Value param = castToI64(loc, builder, params[i]);
+      policy = builder.create<mlir::LLVM::InsertValueOp>(
+          loc, policy, param, i).getResult();
     }
     return ValueCategory(policy, /*isReference*/ false);
   }
@@ -5725,6 +5799,20 @@ mlir::Type MLIRASTConsumer::getMLIRType(clang::QualType qt, bool *implicitRef,
     int policyRank = getPolicyRank(&*qt);
     return LLVM::LLVMArrayType::get(
         mlir::IntegerType::get(module->getContext(), 64), 2 * policyRank);
+  }
+  if (isTeamPolicyType(&*qt)) {
+    if (implicitRef)
+      *implicitRef = false;
+    // TeamPolicy is just (league size, team size, vector length)
+    // TODO: record scratch allocations too, though we can still deal with statically-sized scratch buffers using LAPIS
+    return LLVM::LLVMArrayType::get(mlir::IntegerType::get(module->getContext(), 64), 3);
+  }
+
+  if (isTeamMemberType(&*qt)) {
+    if (implicitRef)
+      *implicitRef = false;
+    // Team member represented as (league size, league rank, team size, team rank)
+    return LLVM::LLVMArrayType::get(mlir::IntegerType::get(module->getContext(), 64), 4);
   }
 
   if (auto ET = dyn_cast<clang::ElaboratedType>(qt)) {
