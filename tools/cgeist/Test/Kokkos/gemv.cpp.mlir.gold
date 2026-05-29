@@ -5,41 +5,22 @@ module {
     %c0 = arith.constant 0 : index
     %dim = memref.dim %arg0, %c0 : memref<?x?xf64>
     %dim_0 = memref.dim %arg0, %c1 : memref<?x?xf64>
-    %0 = arith.cmpi sgt, %dim, %c0 : index
-    %1 = arith.cmpi sgt, %dim_0, %c0 : index
-    %2 = arith.cmpi sgt, %dim, %c0 : index
-    %3 = arith.andi %0, %2 : i1
-    scf.if %3 {
-      scf.parallel (%arg3) = (%c0) to (%dim) step (%c1) {
-        %4 = scf.if %1 -> (f64) {
-          %5 = scf.parallel (%arg4) = (%c0) to (%dim_0) step (%c1) init (%cst) -> f64 {
-            %6 = memref.load %arg0[%arg3, %arg4] : memref<?x?xf64>
-            %7 = memref.load %arg1[%arg4] : memref<?xf64>
-            %8 = arith.mulf %6, %7 : f64
-            %9 = arith.addf %8, %cst : f64
-            scf.reduce(%9)  : f64 {
-            ^bb0(%arg5: f64, %arg6: f64):
-              %10 = arith.addf %arg5, %arg6 : f64
-              scf.reduce.return %10 : f64
-            }
-            scf.yield
-          }
-          scf.yield %5 : f64
-        } else {
-          scf.yield %cst : f64
+    scf.parallel (%arg3) = (%c0) to (%dim) step (%c1) {
+      %0 = scf.parallel (%arg4) = (%c0) to (%dim_0) step (%c1) init (%cst) -> f64 {
+        %1 = memref.load %arg0[%arg3, %arg4] : memref<?x?xf64>
+        %2 = memref.load %arg1[%arg4] : memref<?xf64>
+        %3 = arith.mulf %1, %2 : f64
+        %4 = arith.addf %3, %cst : f64
+        scf.reduce(%4)  : f64 {
+        ^bb0(%arg5: f64, %arg6: f64):
+          %5 = arith.addf %arg5, %arg6 : f64
+          scf.reduce.return %5 : f64
         }
-        memref.store %4, %arg2[%arg3] : memref<?xf64>
         scf.yield
       }
+      memref.store %0, %arg2[%arg3] : memref<?xf64>
+      scf.yield
     }
     return
-  }
-  func.func @_ZN6Kokkos15TeamThreadRangeIiNS_4Impl20HostThreadTeamMemberINS_6SerialEEEEENS1_31TeamThreadRangeBoundariesStructIT_T0_EERKS7_S6_PPKNSt9enable_ifIXsr4Impl21is_thread_team_memberIS7_EE5valueEvE4typeE(%arg0: memref<?x!llvm.array<4 x i64>>, %arg1: i32, %arg2: memref<?xmemref<?xi8>>) -> !llvm.array<2 x i64> attributes {llvm.linkage = #llvm.linkage<linkonce_odr>} {
-    %c0_i64 = arith.constant 0 : i64
-    %0 = llvm.mlir.undef : !llvm.array<2 x i64>
-    %1 = llvm.insertvalue %c0_i64, %0[0] : !llvm.array<2 x i64> 
-    %2 = arith.extsi %arg1 : i32 to i64
-    %3 = llvm.insertvalue %2, %1[1] : !llvm.array<2 x i64> 
-    return %3 : !llvm.array<2 x i64>
   }
 }

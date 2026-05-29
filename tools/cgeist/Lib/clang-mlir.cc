@@ -5287,7 +5287,8 @@ mlir::Value MLIRASTConsumer::GetOrCreateGlobalLLVMString(
 
 mlir::func::FuncOp
 MLIRASTConsumer::GetOrCreateMLIRFunction(const FunctionDecl *FD,
-                                         bool getDeviceStub) {
+                                         bool getDeviceStub,
+                                         bool isPublic) {
   assert(FD->getTemplatedKind() !=
          FunctionDecl::TemplatedKind::TK_FunctionTemplate);
   assert(
@@ -5363,7 +5364,7 @@ MLIRASTConsumer::GetOrCreateMLIRFunction(const FunctionDecl *FD,
     auto function = functions[name];
 
     if (Def->isThisDeclarationADefinition()) {
-      if (LV == llvm::GlobalValue::InternalLinkage ||
+      if (!isPublic || LV == llvm::GlobalValue::InternalLinkage ||
           LV == llvm::GlobalValue::PrivateLinkage || !Def->isDefined() ||
           Def->hasAttr<CUDAGlobalAttr>() || Def->hasAttr<CUDADeviceAttr>()) {
         SymbolTable::setSymbolVisibility(function,
@@ -5504,9 +5505,16 @@ MLIRASTConsumer::GetOrCreateMLIRFunction(const FunctionDecl *FD,
 }
 
 void MLIRASTConsumer::run() {
+  std::set<const FunctionDecl *> publicFunctions;
+  for(auto f : functionsToEmit) {
+    publicFunctions.insert(f);
+  }
+
   while (functionsToEmit.size()) {
     const FunctionDecl *FD = functionsToEmit.front();
     functionsToEmit.pop_front();
+
+    bool isPublic = publicFunctions.find(FD) != publicFunctions.end();
     
     // ETP:  Skip processing vec_elem function
     if (FD->getNameAsString() == "vec_elem")
@@ -5543,7 +5551,7 @@ void MLIRASTConsumer::run() {
       continue;
     done.insert(name);
     MLIRScanner ms(*this, module, LTInfo);
-    ms.init(GetOrCreateMLIRFunction(FD), FD);
+    ms.init(GetOrCreateMLIRFunction(FD, /* deviceStub */ false, isPublic), FD);
   }
   // Now that all functions have been generated, inline lambda
   // calls inside scf.parallel

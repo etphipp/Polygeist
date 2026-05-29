@@ -106,7 +106,8 @@ struct MLIRASTConsumer : public ASTConsumer {
   }
 
   mlir::func::FuncOp GetOrCreateMLIRFunction(const FunctionDecl *FD,
-                                             bool getDeviceStub = false);
+                                             bool getDeviceStub = false,
+                                             bool isPublic = false);
 
   mlir::LLVM::LLVMFuncOp GetOrCreateLLVMFunction(const FunctionDecl *FD);
   mlir::LLVM::LLVMFuncOp GetOrCreateFreeFunction();

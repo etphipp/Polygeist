@@ -160,6 +160,9 @@ static cl::opt<bool> OpenMPOpt("openmp-opt", cl::init(true),
 static cl::opt<bool> ParallelLICM("parallel-licm", cl::init(true),
                                   cl::desc("Turn on parallel licm"));
 
+static cl::opt<bool> SkipLICM("skip-licm", cl::init(false),
+                                  cl::desc("Skip LICM passes (avoid scf.if around loops)"));
+
 static cl::opt<bool> InnerSerialize("inner-serialize", cl::init(false),
                                     cl::desc("Turn on parallel licm"));
 
@@ -600,10 +603,12 @@ int main(int argc, char **argv) {
     }
   };
   auto addLICM = [](auto &pm) {
-    if (ParallelLICM)
-      pm.addPass(polygeist::createParallelLICMPass());
-    else
-      pm.addPass(mlir::createLoopInvariantCodeMotionPass());
+    if (!SkipLICM) {
+      if (ParallelLICM)
+        pm.addPass(polygeist::createParallelLICMPass());
+      else
+        pm.addPass(mlir::createLoopInvariantCodeMotionPass());
+    }
   };
   auto enablePrinting = [](auto &pm) {
     if (PMEnablePrinting)
