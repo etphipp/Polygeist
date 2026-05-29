@@ -1604,6 +1604,9 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
       //   * check label is in fact a label
       //   * handle rank-0
 
+      // Get element type
+      const clang::Type* elemClang = getViewElementType(cons->getType());
+      auto elemMLIR = Glob.getMLIRType(clang::QualType(elemClang, 0), nullptr, true);
       int64_t rank = getViewRank(cons->getType());
       assert(rank > 0);
       assert(cons->getNumArgs() >= rank+1); // Kokkos::View uses default arg's for invalid dim's
@@ -1614,7 +1617,7 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
         auto arg = Visit(cons->getArg(i+1)).getValue(loc, builder);
         if (arg.getType().isIntOrIndex()) {
           auto idx = castToIndex(getMLIRLocation(cons->getEndLoc()), arg);
-          dims[i] = arg;
+          dims[i] = idx;
           shape[i] = ShapedType::kDynamic;
         }
         else {
@@ -1625,7 +1628,8 @@ ValueCategory MLIRScanner::VisitConstructCommon(clang::CXXConstructExpr *cons,
           assert(false);
         }
       }
-      auto memRefType = mlir::MemRefType::get(shape,mlir::FloatType::getF64(module->getContext()));
+
+      auto memRefType = mlir::MemRefType::get(shape, elemMLIR);
       if (op == nullptr)
         op = builder.create<memref::AllocOp>(loc, memRefType, dims);
       return ValueCategory(op, /*isReference*/ false);
