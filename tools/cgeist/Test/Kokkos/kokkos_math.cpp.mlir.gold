@@ -1,0 +1,75 @@
+module {
+  func.func @testMathFunctions(%arg0: memref<?xf64>, %arg1: f64, %arg2: f64, %arg3: f64) attributes {llvm.linkage = #llvm.linkage<external>} {
+    %cst = arith.constant 0x7FF8000000000000 : f64
+    %cst_0 = arith.constant 0.000000e+00 : f64
+    %0 = math.absf %arg1 : f64
+    affine.store %0, %arg0[0] : memref<?xf64>
+    affine.store %0, %arg0[1] : memref<?xf64>
+    %1 = arith.remf %arg1, %arg2 : f64
+    affine.store %1, %arg0[2] : memref<?xf64>
+    %2 = math.fma %arg1, %arg2, %arg3 : f64
+    affine.store %2, %arg0[4] : memref<?xf64>
+    %3 = arith.maxnumf %arg1, %arg2 : f64
+    affine.store %3, %arg0[5] : memref<?xf64>
+    %4 = arith.minnumf %arg1, %arg2 : f64
+    affine.store %4, %arg0[6] : memref<?xf64>
+    %5 = arith.subf %arg1, %arg2 : f64
+    %6 = arith.maximumf %5, %cst_0 : f64
+    affine.store %6, %arg0[7] : memref<?xf64>
+    affine.store %cst, %arg0[8] : memref<?xf64>
+    %7 = math.exp %arg1 : f64
+    affine.store %7, %arg0[9] : memref<?xf64>
+    %8 = math.exp2 %arg1 : f64
+    affine.store %8, %arg0[10] : memref<?xf64>
+    %9 = math.expm1 %arg1 : f64
+    affine.store %9, %arg0[11] : memref<?xf64>
+    %10 = math.log %arg1 : f64
+    affine.store %10, %arg0[12] : memref<?xf64>
+    %11 = math.log10 %arg1 : f64
+    affine.store %11, %arg0[13] : memref<?xf64>
+    %12 = math.log2 %arg1 : f64
+    affine.store %12, %arg0[14] : memref<?xf64>
+    %13 = math.log1p %arg1 : f64
+    affine.store %13, %arg0[15] : memref<?xf64>
+    %14 = math.powf %arg1, %arg2 : f64
+    affine.store %14, %arg0[16] : memref<?xf64>
+    %15 = math.sqrt %arg1 : f64
+    affine.store %15, %arg0[17] : memref<?xf64>
+    %16 = math.cbrt %arg1 : f64
+    affine.store %16, %arg0[18] : memref<?xf64>
+    %17 = arith.mulf %arg1, %arg1 : f64
+    %18 = arith.mulf %arg2, %arg2 : f64
+    %19 = arith.addf %17, %18 : f64
+    %20 = math.sqrt %19 : f64
+    affine.store %20, %arg0[19] : memref<?xf64>
+    %21 = arith.mulf %arg3, %arg3 : f64
+    %22 = arith.addf %19, %21 : f64
+    %23 = math.sqrt %22 : f64
+    affine.store %23, %arg0[20] : memref<?xf64>
+    %24 = math.sin %arg1 : f64
+    affine.store %24, %arg0[21] : memref<?xf64>
+    %25 = math.cos %arg1 : f64
+    affine.store %25, %arg0[22] : memref<?xf64>
+    %26 = math.tan %arg1 : f64
+    affine.store %26, %arg0[23] : memref<?xf64>
+    %27 = math.atan %arg1 : f64
+    affine.store %27, %arg0[26] : memref<?xf64>
+    %28 = math.atan2 %arg1, %arg2 : f64
+    affine.store %28, %arg0[27] : memref<?xf64>
+    %29 = math.erf %arg1 : f64
+    affine.store %29, %arg0[28] : memref<?xf64>
+    %30 = math.ceil %arg1 : f64
+    affine.store %30, %arg0[30] : memref<?xf64>
+    %31 = math.floor %arg1 : f64
+    affine.store %31, %arg0[31] : memref<?xf64>
+    %32 = math.trunc %arg1 : f64
+    affine.store %32, %arg0[32] : memref<?xf64>
+    %33 = math.round %arg1 : f64
+    affine.store %33, %arg0[33] : memref<?xf64>
+    %34 = math.copysign %arg1, %arg2 : f64
+    affine.store %34, %arg0[34] : memref<?xf64>
+    %35 = math.rsqrt %arg1 : f64
+    affine.store %35, %arg0[38] : memref<?xf64>
+    return
+  }
+}

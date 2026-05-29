@@ -38,7 +38,7 @@ extern "C" void testMathFunctions(vector v, double x, double y, double z)
   v(26) = Kokkos::atan(x);
   v(27) = Kokkos::atan2(x, y);
   v(28) = Kokkos::erf(x);
-  // note: mlir math dialect doesn't have gamma or log(gamma) functions,
+  // note: mlir math dialect doesn't have gamma or log(gamma) (aka lgamma),
   // so we don't support those yet
   v(30) = Kokkos::ceil(x);
   v(31) = Kokkos::floor(x);

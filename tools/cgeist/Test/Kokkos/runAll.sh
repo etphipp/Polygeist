@@ -12,4 +12,6 @@
 ./runCGeistAndTest.sh gemv.cpp gemv &
 ./runCGeistAndTest.sh gemm.cpp gemm &
 
+./runCGeistAndTest.sh kokkos_math.cpp testMathFunctions &
+
 wait
